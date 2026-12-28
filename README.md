@@ -175,8 +175,9 @@ After running the pipeline, results are stored directly on `obj`:
 # 1. Expression change (log2FC) vs network perturbation (combined_z)
 sd.plot_diff_fc_zscore(obj, fc_th=0.25, zs_th=3.0, top_n=12, save_path="fc_vs_zscore.png")
 
-# 2. 2D joint (DS) & conditional (cDS_1, cDS_2 / DREVI) density comparison across conditions
-sd.plot_density_compare(obj, gene1="RPL22", save_path="density_RPL22.png")
+# 2. 2D joint (DS) & DREVI conditional density comparison across conditions
+#    3x3 layout: Condition A, Condition B (shared color scale + DREMI curve fits), and Δ(B - A) with overlaid curves
+sd.plot_density_compare(obj, gene1="RPL22", fit_curve=True, curve_models="all", show_delta=True, save_path="density_RPL22.png")
 
 # 3. Single-gene scZscore projected onto UMAP + condition violin plot
 sd.plot_sc_zscore_embedding(obj, gene="RPL22", embedding=adata, obsm_key="X_umap", save_path="sc_RPL22.png")
@@ -189,7 +190,13 @@ sd.plot_geneset_sc_score(
 
 # 5. Draggable interactive force-directed HTML network (offline, open in any browser)
 #    Edge width = fused divergence | Edge color = ΔDREMI (Red=gain, Blue=loss) | Node size = gene Z-score
-sd.plot_interactive_network(obj, output_html="scdns_network.html", top_genes=40, top_edges=250)
+#    Supports custom gene sets (`genes=[...]`) with `include_neighbors=False` (internal edges only)
+#    or `include_neighbors=True` (include 1-hop interacting partners, toggleable in the HTML UI)
+sd.plot_interactive_network(
+    obj, output_html="scdns_network.html",
+    genes=["RPL22", "RPS27", "RPS25", "RPL41", "RPL30"],
+    include_neighbors=True, top_edges=200,
+)
 
 # 6. Edge-level DREMI(A) vs DREMI(B) gain/loss/rewired quadrant plot
 sd.plot_rewiring_quadrant(obj, top_label=10, save_path="rewiring_quadrant.png")

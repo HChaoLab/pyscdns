@@ -333,19 +333,27 @@ def plot_density_compare(
     cmap: str = "magma",
     fit_curve: bool = True,
     curve_models: str = "all",
-    figsize: Tuple[float, float] = (12.8, 7.6),
+    show_delta: bool = True,
+    figsize: Optional[Tuple[float, float]] = None,
     save_path: Optional[Union[str, Path]] = None,
 ):
-    """Plot 2D joint density (DS) and DREVI conditional densities (cDS_1, cDS_2) with DREMI curve fits.
+    """Plot 2D joint density (DS) and DREVI conditional densities (cDS_1, cDS_2) comparing two conditions.
+
+    When `show_delta=True` (default), renders a 3x3 layout:
+    - Row 1: Condition A (shared color scale per column + DREMI curve fits)
+    - Row 2: Condition B (shared color scale per column + DREMI curve fits)
+    - Row 3: Δ (Condition B − Condition A) diverging heatmap with both conditions' best
+             DREVI response curves overlaid to directly highlight the interaction shift.
 
     Parameters
     ----------
     fit_curve : bool, default True
-        Overlay DREMI/DREVI conditional response curve fits (Linear, Sigmoid, Double Sigmoid, LOESS)
-        on the cDS_1 and cDS_2 panels.
+        Overlay DREMI/DREVI conditional response curve fits (Linear, Sigmoid, Double Sigmoid, LOESS).
     curve_models : {'all', 'best'}, default 'all'
         'all' overlays all converged DREMI models with their R^2 values;
         'best' overlays only the highest-R^2 model.
+    show_delta : bool, default True
+        Add a 3rd comparison row showing (Condition B − Condition A) and overlaid response curves.
     """
     plt, _ = _require_matplotlib()
     net = scdns_obj.network.reset_index(drop=True)
@@ -374,80 +382,188 @@ def plot_density_compare(
     ds_a, c1_a, c2_a = compute_conditional_density(scdns_obj.jdensity_a[edge_idx : edge_idx + 1], nx=nx)
     ds_b, c1_b, c2_b = compute_conditional_density(scdns_obj.jdensity_b[edge_idx : edge_idx + 1], nx=nx)
 
-    lbl_a, lbl_b = scdns_obj.uni_case[0], scdns_obj.uni_case[1]
-    # panel tuple: (matrix, title, drevi_axis) where drevi_axis=None for Joint DS, 0 for G2|G1, 1 for G1|G2
-    panels = [
-        (ds_a[0].reshape(nx, nx), f"{lbl_a}: Joint DS", None),
-        (c1_a[0].reshape(nx, nx), f"{lbl_a}: DREVI ({g2} | {g1})", 0),
-        (c2_a[0].reshape(nx, nx), f"{lbl_a}: DREVI ({g1} | {g2})", 1),
-        (ds_b[0].reshape(nx, nx), f"{lbl_b}: Joint DS", None),
-        (c1_b[0].reshape(nx, nx), f"{lbl_b}: DREVI ({g2} | {g1})", 0),
-        (c2_b[0].reshape(nx, nx), f"{lbl_b}: DREVI ({g1} | {g2})", 1),
+    m_ds_a, m_c1_a, m_c2_a = ds_a[0].reshape(nx, nx), c1_a[0].reshape(nx, nx), c2_a[0].reshape(nx, nx)
+    m_ds_b, m_c1_b, m_c2_b = ds_b[0].reshape(nx, nx), c1_b[0].reshape(nx, nx), c2_b[0].reshape(nx, nx)
+
+    # Shared vmax per column between Condition A and Condition B for direct visual comparability
+    vmax_cols = [
+        max(float(m_ds_a.max()), float(m_ds_b.max()), 1e-9),
+        max(float(m_c1_a.max()), float(m_c1_b.max()), 1e-9),
+        max(float(m_c2_a.max()), float(m_c2_b.max()), 1e-9),
     ]
 
+    lbl_a, lbl_b = scdns_obj.uni_case[0], scdns_obj.uni_case[1]
+    n_rows = 3 if show_delta else 2
+    if figsize is None:
+        figsize = (13.4, 10.6) if show_delta else (13.0, 7.6)
+
     curve_styles = {
-        "Linear": {"color": "#38BDF8", "ls": "--", "lw": 1.6},
+        "Linear": {"color": "#38BDF8", "ls": "--", "lw": 1.5},
         "Sigmoid": {"color": "#22C55E", "ls": "-", "lw": 2.0},
         "Double Sigmoid": {"color": "#FACC15", "ls": "-.", "lw": 1.8},
         "LOESS": {"color": "#FFFFFF", "ls": ":", "lw": 2.0},
     }
 
     ticks = [0, 5, 10, 15, 20] if nx == 20 else np.linspace(0, nx, 5)
-    fig, axes = plt.subplots(2, 3, figsize=figsize, dpi=150)
+    fig, axes = plt.subplots(n_rows, 3, figsize=figsize, dpi=150)
     dremi_a, dremi_b, _, _ = _get_edge_dremi_pair(net, scdns_obj.uni_case)
     div_val = float(net.loc[edge_idx, "Div"])
+    delta_dremi = dremi_b[edge_idx] - dremi_a[edge_idx]
     fig.suptitle(
-        f"2D Interaction Density & DREVI Response Curves: {g1} — {g2}  "
-        f"(Div={div_val:.3f}, DREMI: {dremi_a[edge_idx]:.3f} → {dremi_b[edge_idx]:.3f})",
-        fontsize=12.5, fontweight="bold", y=0.98,
+        f"Condition Comparison ({lbl_a} vs {lbl_b}): {g1} — {g2}\n"
+        f"Weighted JSD (Div) = {div_val:.3f}   |   "
+        f"DREMI: {dremi_a[edge_idx]:.3f} ({lbl_a}) → {dremi_b[edge_idx]:.3f} ({lbl_b})   "
+        f"[Δ = {delta_dremi:+.3f}]",
+        fontsize=12.8, fontweight="bold", y=0.985,
     )
 
-    for ax, (mat, title, drevi_axis) in zip(axes.ravel(), panels):
-        im = ax.imshow(
-            mat, origin="lower", aspect="equal", cmap=cmap,
-            interpolation="bilinear", extent=[0, nx, 0, nx],
-        )
-        ax.set_xlim(0, nx)
-        ax.set_ylim(0, nx)
-        ax.set_xticks(ticks)
-        ax.set_yticks(ticks)
-        ax.set_title(title, fontsize=10.5, fontweight="bold")
-        ax.set_xlabel(f"{g1} bin")
-        ax.set_ylabel(f"{g2} bin")
-        fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+    col_titles = ["Joint Density (DS)", f"DREVI ({g2} | {g1})", f"DREVI ({g1} | {g2})"]
+    row_mats = [
+        [m_ds_a, m_c1_a, m_c2_a],
+        [m_ds_b, m_c1_b, m_c2_b],
+    ]
+    row_labels = [lbl_a, lbl_b]
+    row_colors = ["#0284C7", "#EA580C"]
 
-        if fit_curve and drevi_axis is not None:
-            px, py = _extract_drevi_peaks(mat, axis=drevi_axis)
-            if len(px) >= 4:
-                fit_res = _fit_conditional_curves(px, py)
-                models = fit_res["models"]
-                best = fit_res["best_model"]
-                # Plot peak ridge points
-                if drevi_axis == 0:
-                    ax.scatter(px, py, s=14, color="#FFFFFF", edgecolors="#0F172A", lw=0.5, alpha=0.85, zorder=4)
-                else:
-                    ax.scatter(py, px, s=14, color="#FFFFFF", edgecolors="#0F172A", lw=0.5, alpha=0.85, zorder=4)
+    # Store best curves per (row, col) for Row 3 overlay
+    best_curves: Dict[Tuple[int, int], Dict[str, Any]] = {}
 
-                to_draw = list(models.keys()) if curve_models == "all" else ([best] if best else [])
-                for m_name in to_draw:
-                    m_info = models[m_name]
-                    st = curve_styles.get(m_name, {"color": "white", "ls": "-", "lw": 1.6})
-                    xd = np.clip(m_info["x_dense"], 0.0, float(nx))
-                    yd = np.clip(m_info["y_dense"], 0.0, float(nx))
-                    lbl_txt = f"{m_name} ($R^2$={m_info['r2']:.2f})"
-                    if m_name == best and curve_models == "all":
-                        lbl_txt += "*"
+    for r_idx in range(2):
+        for c_idx in range(3):
+            ax = axes[r_idx, c_idx]
+            mat = row_mats[r_idx][c_idx]
+            drevi_axis = None if c_idx == 0 else (c_idx - 1)
+
+            im = ax.imshow(
+                mat, origin="lower", aspect="equal", cmap=cmap,
+                interpolation="bilinear", extent=[0, nx, 0, nx],
+                vmin=0.0, vmax=vmax_cols[c_idx],
+            )
+            ax.set_xlim(0, nx)
+            ax.set_ylim(0, nx)
+            ax.set_xticks(ticks)
+            ax.set_yticks(ticks)
+            if r_idx == 0:
+                ax.set_title(col_titles[c_idx], fontsize=11.0, fontweight="bold", pad=8)
+            ax.set_xlabel(f"{g1} bin", fontsize=9.5)
+            ax.set_ylabel(f"{g2} bin", fontsize=9.5)
+
+            # Colored border accent to visually separate Condition A vs Condition B
+            for sp in ax.spines.values():
+                sp.set_edgecolor(row_colors[r_idx])
+                sp.set_linewidth(2.0)
+
+            # Left condition badge on column 0
+            if c_idx == 0:
+                ax.text(
+                    -0.30, 0.5, row_labels[r_idx],
+                    transform=ax.transAxes, rotation=90, va="center", ha="center",
+                    fontsize=11.5, fontweight="bold", color="white",
+                    bbox=dict(boxstyle="round,pad=0.35", facecolor=row_colors[r_idx], edgecolor="none"),
+                )
+
+            fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+
+            if fit_curve and drevi_axis is not None:
+                px, py = _extract_drevi_peaks(mat, axis=drevi_axis)
+                if len(px) >= 4:
+                    fit_res = _fit_conditional_curves(px, py)
+                    models = fit_res["models"]
+                    best = fit_res["best_model"]
+                    if best is not None:
+                        best_curves[(r_idx, c_idx)] = {"name": best, **models[best]}
+
                     if drevi_axis == 0:
-                        ax.plot(xd, yd, color=st["color"], linestyle=st["ls"], linewidth=st["lw"], label=lbl_txt, zorder=5)
+                        ax.scatter(px, py, s=14, color="#FFFFFF", edgecolors="#0F172A", lw=0.5, alpha=0.85, zorder=4)
                     else:
-                        ax.plot(yd, xd, color=st["color"], linestyle=st["ls"], linewidth=st["lw"], label=lbl_txt, zorder=5)
-                if to_draw:
-                    ax.legend(
-                        loc="upper left", fontsize=7.0, frameon=True,
-                        facecolor=(0.06, 0.09, 0.16, 0.72), edgecolor="none", labelcolor="white",
-                    )
+                        ax.scatter(py, px, s=14, color="#FFFFFF", edgecolors="#0F172A", lw=0.5, alpha=0.85, zorder=4)
 
-    plt.tight_layout(rect=[0, 0, 1, 0.94])
+                    to_draw = list(models.keys()) if curve_models == "all" else ([best] if best else [])
+                    for m_name in to_draw:
+                        m_info = models[m_name]
+                        st = curve_styles.get(m_name, {"color": "white", "ls": "-", "lw": 1.6})
+                        xd = np.clip(m_info["x_dense"], 0.0, float(nx))
+                        yd = np.clip(m_info["y_dense"], 0.0, float(nx))
+                        lbl_txt = f"{m_name} ($R^2$={m_info['r2']:.2f})"
+                        if m_name == best and curve_models == "all":
+                            lbl_txt += "*"
+                        if drevi_axis == 0:
+                            ax.plot(xd, yd, color=st["color"], linestyle=st["ls"], linewidth=st["lw"], label=lbl_txt, zorder=5)
+                        else:
+                            ax.plot(yd, xd, color=st["color"], linestyle=st["ls"], linewidth=st["lw"], label=lbl_txt, zorder=5)
+                    if to_draw:
+                        ax.legend(
+                            loc="upper left", fontsize=6.8, frameon=True,
+                            facecolor=(0.06, 0.09, 0.16, 0.72), edgecolor="none", labelcolor="white",
+                        )
+
+    # Row 3: Direct Delta Comparison (Condition B - Condition A) + Overlaid Best Curves
+    if show_delta:
+        delta_mats = [m_ds_b - m_ds_a, m_c1_b - m_c1_a, m_c2_b - m_c2_a]
+        for c_idx in range(3):
+            ax = axes[2, c_idx]
+            dmat = delta_mats[c_idx]
+            lim = max(float(np.max(np.abs(dmat))), 1e-9)
+            im = ax.imshow(
+                dmat, origin="lower", aspect="equal", cmap="RdBu_r",
+                interpolation="bilinear", extent=[0, nx, 0, nx],
+                vmin=-lim, vmax=lim,
+            )
+            ax.set_xlim(0, nx)
+            ax.set_ylim(0, nx)
+            ax.set_xticks(ticks)
+            ax.set_yticks(ticks)
+            ax.set_xlabel(f"{g1} bin", fontsize=9.5)
+            ax.set_ylabel(f"{g2} bin", fontsize=9.5)
+            for sp in ax.spines.values():
+                sp.set_edgecolor("#475569")
+                sp.set_linewidth(1.8)
+
+            if c_idx == 0:
+                ax.text(
+                    -0.30, 0.5, f"Δ ({lbl_b} − {lbl_a})",
+                    transform=ax.transAxes, rotation=90, va="center", ha="center",
+                    fontsize=10.5, fontweight="bold", color="white",
+                    bbox=dict(boxstyle="round,pad=0.35", facecolor="#334155", edgecolor="none"),
+                )
+            cb = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+            cb.ax.tick_params(labelsize=8.2)
+
+            # Overlay both conditions' best DREVI curves directly on Δ heatmap
+            if fit_curve and c_idx in (1, 2):
+                drevi_axis = c_idx - 1
+                ca = best_curves.get((0, c_idx))
+                cb_curve = best_curves.get((1, c_idx))
+                if ca is not None:
+                    xa = np.clip(ca["x_dense"], 0.0, float(nx))
+                    ya = np.clip(ca["y_dense"], 0.0, float(nx))
+                    if drevi_axis == 0:
+                        ax.plot(xa, ya, color="#0284C7", lw=2.4, label=f"{lbl_a} ({ca['name']})", zorder=5)
+                    else:
+                        ax.plot(ya, xa, color="#0284C7", lw=2.4, label=f"{lbl_a} ({ca['name']})", zorder=5)
+                if cb_curve is not None:
+                    xb = np.clip(cb_curve["x_dense"], 0.0, float(nx))
+                    yb = np.clip(cb_curve["y_dense"], 0.0, float(nx))
+                    if drevi_axis == 0:
+                        ax.plot(xb, yb, color="#EA580C", lw=2.4, label=f"{lbl_b} ({cb_curve['name']})", zorder=5)
+                    else:
+                        ax.plot(yb, xb, color="#EA580C", lw=2.4, label=f"{lbl_b} ({cb_curve['name']})", zorder=5)
+                if ca is not None and cb_curve is not None:
+                    # Shade shift area between the two response curves over overlapping domain
+                    x_lo = max(float(ca["x_dense"].min()), float(cb_curve["x_dense"].min()))
+                    x_hi = min(float(ca["x_dense"].max()), float(cb_curve["x_dense"].max()))
+                    if x_hi > x_lo:
+                        xg = np.linspace(x_lo, x_hi, 80)
+                        ya_i = np.clip(np.interp(xg, ca["x_dense"], ca["y_dense"]), 0.0, float(nx))
+                        yb_i = np.clip(np.interp(xg, cb_curve["x_dense"], cb_curve["y_dense"]), 0.0, float(nx))
+                        if drevi_axis == 0:
+                            ax.fill_between(xg, ya_i, yb_i, color="#F59E0B", alpha=0.22, zorder=4)
+                        else:
+                            ax.fill_betweenx(xg, ya_i, yb_i, color="#F59E0B", alpha=0.22, zorder=4)
+                if ca is not None or cb_curve is not None:
+                    ax.legend(loc="upper left", fontsize=7.2, frameon=True, facecolor="white", framealpha=0.88)
+
+    plt.tight_layout(rect=[0.04, 0, 1, 0.93])
     if save_path is not None:
         fig.savefig(save_path, dpi=220, bbox_inches="tight")
     return fig, axes
@@ -644,6 +760,7 @@ def plot_interactive_network(
     output_html: Union[str, Path] = "scdns_interactive_network.html",
     top_genes: Optional[int] = 40,
     genes: Optional[Sequence[str]] = None,
+    include_neighbors: bool = False,
     top_edges: int = 250,
     col_zs: str = "combined_z",
     ident_up: Optional[str] = None,
@@ -651,14 +768,21 @@ def plot_interactive_network(
 ) -> Path:
     """Export a self-contained draggable force-directed interactive HTML network.
 
+    Parameters
+    ----------
+    genes : sequence of str, optional
+        Custom user-selected gene set to visualize. When provided, overrides `top_genes`.
+    include_neighbors : bool, default False
+        When `genes` is provided:
+        - `False`: show only interactions *within* the selected gene set (`src in genes AND tgt in genes`).
+        - `True`: also include 1-hop interacting partner genes (`src in genes OR tgt in genes`), visually
+          distinguishing selected core genes (highlighted ring) from 1-hop neighbors (toggleable in UI).
+
     Visual encoding:
     - **Edge thickness**: Fused divergence (`Div.chiSquare.LR + 0.5*(cDiv_D1 + cDiv_D2)`)
     - **Edge color**: ΔDREMI = `max_DREMI(Group B) - max_DREMI(Group A)` (Red = gain, Blue = loss)
     - **Node size**: Gene perturbation strength (`combined_z` / `col_zs`)
     - **Node color**: `avg_log2FC` (or toggleable to perturbation Z-score in the UI)
-
-    Zero external JS/CDN required: works completely offline in any modern browser.
-    Supports dragging nodes, pinning/unpinning, zoom/pan, search, live edge threshold slider, and PNG export.
     """
     zs = scdns_obj.zscore.copy()
     if "avg_log2FC" not in zs.columns:
@@ -677,7 +801,8 @@ def plot_interactive_network(
     net["_delta_dremi"] = delta_dremi
 
     # Select node subset
-    if genes is not None:
+    custom_mode = genes is not None
+    if custom_mode:
         keep_genes = set(map(str, genes))
     elif top_genes is not None:
         keep_genes = set(zs.sort_values(col_zs, ascending=False).head(int(top_genes))["Gene"].astype(str))
@@ -686,12 +811,22 @@ def plot_interactive_network(
 
     src_s = net.iloc[:, 0].astype(str)
     tgt_s = net.iloc[:, 1].astype(str)
-    sub_net = net[src_s.isin(keep_genes) & tgt_s.isin(keep_genes)].copy()
-    if len(sub_net) == 0:
+    if include_neighbors:
         sub_net = net[src_s.isin(keep_genes) | tgt_s.isin(keep_genes)].copy()
+    else:
+        sub_net = net[src_s.isin(keep_genes) & tgt_s.isin(keep_genes)].copy()
+        if len(sub_net) == 0 and not custom_mode:
+            sub_net = net[src_s.isin(keep_genes) | tgt_s.isin(keep_genes)].copy()
+
     sub_net = sub_net.sort_values("_fused_div", ascending=False).head(int(top_edges)).reset_index(drop=True)
 
     active_genes = sorted(set(sub_net.iloc[:, 0].astype(str)).union(set(sub_net.iloc[:, 1].astype(str))))
+    if custom_mode and not include_neighbors:
+        for g in sorted(keep_genes):
+            if g in zs_idx.index and g not in active_genes:
+                active_genes.append(g)
+        active_genes = sorted(active_genes)
+
     g2i = {g: i for i, g in enumerate(active_genes)}
 
     nodes_payload = []
@@ -709,6 +844,7 @@ def plot_interactive_network(
             "degree": deg_val,
             "log2fc": round(lfc_val, 4),
             "padj": float(f"{padj_val:.3e}") if np.isfinite(padj_val) else 1.0,
+            "is_selected": bool(g in keep_genes),
         })
 
     edges_payload = []
@@ -727,11 +863,13 @@ def plot_interactive_network(
             "delta_dremi": round(float(row["_delta_dremi"]), 4),
         })
 
+    has_neighbors = any(not nd["is_selected"] for nd in nodes_payload)
     payload = {
         "title": title,
         "label_a": lbl_a,
         "label_b": lbl_b,
         "col_zs": col_zs,
+        "has_neighbors": has_neighbors,
         "nodes": nodes_payload,
         "edges": edges_payload,
     }
@@ -991,6 +1129,12 @@ _INTERACTIVE_NETWORK_HTML = r"""<!DOCTYPE html>
       <option value="z">Perturbation Strength (combined_z)</option>
     </select>
   </div>
+  <div class="ctrl" id="neighborCtrl" style="display:none;">
+    <label style="justify-content:flex-start; gap:7px; cursor:pointer;">
+      <input id="chkNeighbors" type="checkbox" checked />
+      <span>Show 1-hop Interacting Neighbors</span>
+    </label>
+  </div>
   <div class="btn-row">
     <button id="btnReset">Reset View</button>
     <button id="btnUnpin">Unpin All</button>
@@ -1047,7 +1191,16 @@ divSlider.max = maxDiv.toFixed(2);
 const dremiSlider = document.getElementById("dremiSlider");
 dremiSlider.max = maxDremi.toFixed(2);
 
-let minDivTh = 0, minDremiTh = 0, searchQuery = "", nodeColorMode = "log2fc";
+let minDivTh = 0, minDremiTh = 0, searchQuery = "", nodeColorMode = "log2fc", showNeighbors = true;
+if (DATA.has_neighbors) {
+  document.getElementById("neighborCtrl").style.display = "block";
+  document.getElementById("chkNeighbors").onchange = e => { showNeighbors = e.target.checked; };
+}
+function isNodeVisible(nd) { return showNeighbors || nd.is_selected; }
+function isEdgeVisible(ed) {
+  if (ed.fused_div < minDivTh || Math.abs(ed.delta_dremi) < minDremiTh) return false;
+  return isNodeVisible(nodes[ed.source]) && isNodeVisible(nodes[ed.target]);
+}
 divSlider.oninput = () => { minDivTh = parseFloat(divSlider.value); document.getElementById("divVal").textContent = minDivTh.toFixed(2); };
 dremiSlider.oninput = () => { minDremiTh = parseFloat(dremiSlider.value); document.getElementById("dremiVal").textContent = minDremiTh.toFixed(2); };
 document.getElementById("searchBox").oninput = e => { searchQuery = e.target.value.trim().toLowerCase(); };
@@ -1095,7 +1248,9 @@ let dragNode = null, isPanning = false, panStart = { x: 0, y: 0 }, hoverNode = n
 
 function findNode(wx, wy) {
   for (let i = nodes.length - 1; i >= 0; i--) {
-    const n = nodes[i], r = nodeRadius(n) + 3;
+    const n = nodes[i];
+    if (!isNodeVisible(n)) continue;
+    const r = nodeRadius(n) + 3;
     if ((wx - n.x) ** 2 + (wy - n.y) ** 2 <= r * r) return n;
   }
   return null;
@@ -1137,7 +1292,7 @@ window.addEventListener("mousemove", e => {
   if (!hoverNode) {
     let bestD = 7 / cam.k;
     for (const ed of edges) {
-      if (ed.fused_div < minDivTh || Math.abs(ed.delta_dremi) < minDremiTh) continue;
+      if (!isEdgeVisible(ed)) continue;
       const a = nodes[ed.source], b = nodes[ed.target];
       const d = distToSegment(w.x, w.y, a.x, a.y, b.x, b.y);
       if (d < bestD) { bestD = d; hoverEdge = ed; }
@@ -1147,7 +1302,10 @@ window.addEventListener("mousemove", e => {
     tooltip.style.display = "block";
     tooltip.style.left = (e.clientX + 14) + "px";
     tooltip.style.top = (e.clientY + 14) + "px";
-    tooltip.innerHTML = `<b>${hoverNode.id}</b><br/>${DATA.col_zs}: <b>${hoverNode.z}</b><br/>log2FC: ${hoverNode.log2fc}<br/>Degree: ${hoverNode.degree}<br/>p_adj: ${hoverNode.padj}`;
+    const roleTag = DATA.has_neighbors
+      ? (hoverNode.is_selected ? '<span style="color:#facc15;"> [Selected Gene Set]</span>' : '<span style="color:#94a3b8;"> [1-hop Neighbor]</span>')
+      : "";
+    tooltip.innerHTML = `<b>${hoverNode.id}</b>${roleTag}<br/>${DATA.col_zs}: <b>${hoverNode.z}</b><br/>log2FC: ${hoverNode.log2fc}<br/>Degree: ${hoverNode.degree}<br/>p_adj: ${hoverNode.padj}`;
   } else if (hoverEdge) {
     tooltip.style.display = "block";
     tooltip.style.left = (e.clientX + 14) + "px";
@@ -1193,7 +1351,7 @@ function stepPhysics() {
     }
   }
   for (const ed of edges) {
-    if (ed.fused_div < minDivTh || Math.abs(ed.delta_dremi) < minDremiTh) continue;
+    if (!isEdgeVisible(ed)) continue;
     const a = nodes[ed.source], b = nodes[ed.target];
     let dx = b.x - a.x, dy = b.y - a.y;
     let d = Math.hypot(dx, dy) || 1;
@@ -1221,7 +1379,7 @@ function draw() {
 
   // Draw edges
   for (const ed of edges) {
-    if (ed.fused_div < minDivTh || Math.abs(ed.delta_dremi) < minDremiTh) continue;
+    if (!isEdgeVisible(ed)) continue;
     const a = nodes[ed.source], b = nodes[ed.target];
     const isHi = hoverEdge === ed || (hoverNode && (a === hoverNode || b === hoverNode));
     ctx.beginPath();
@@ -1236,22 +1394,26 @@ function draw() {
 
   // Draw nodes
   for (const nd of nodes) {
+    if (!isNodeVisible(nd)) continue;
     const r = nodeRadius(nd);
     const matchSearch = searchQuery && nd.id.toLowerCase().includes(searchQuery);
     const isHi = nd === hoverNode || matchSearch;
+    const isNeighbor = DATA.has_neighbors && !nd.is_selected;
+    ctx.globalAlpha = isNeighbor && !isHi ? 0.72 : 1.0;
     ctx.beginPath();
     ctx.arc(nd.x, nd.y, r, 0, Math.PI * 2);
     ctx.fillStyle = nodeFill(nd);
     ctx.fill();
-    ctx.lineWidth = isHi ? 3.0 : (nd.fx !== null ? 2.2 : 1.2);
-    ctx.strokeStyle = matchSearch ? "#facc15" : (nd.fx !== null ? "#38bdf8" : "#f8fafc");
+    ctx.lineWidth = isHi ? 3.0 : (DATA.has_neighbors && nd.is_selected ? 2.6 : (nd.fx !== null ? 2.2 : 1.2));
+    ctx.strokeStyle = matchSearch ? "#facc15" : (DATA.has_neighbors && nd.is_selected ? "#facc15" : (nd.fx !== null ? "#38bdf8" : "#f8fafc"));
     ctx.stroke();
 
-    ctx.fillStyle = "#f8fafc";
-    ctx.font = (isHi ? "bold 12px " : "10.5px ") + "-apple-system, sans-serif";
+    ctx.fillStyle = isNeighbor ? "#cbd5e1" : "#f8fafc";
+    ctx.font = ((isHi || (DATA.has_neighbors && nd.is_selected)) ? "bold 11.5px " : "10px ") + "-apple-system, sans-serif";
     ctx.textAlign = "center";
     ctx.fillText(nd.id, nd.x, nd.y - r - 4);
   }
+  ctx.globalAlpha = 1.0;
   ctx.restore();
   requestAnimationFrame(draw);
 }

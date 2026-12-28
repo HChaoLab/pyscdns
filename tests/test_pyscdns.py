@@ -168,6 +168,13 @@ def test_plotting_suite():
         assert len(gs) == len(cells)
         html_p = sd.plot_interactive_network(obj, output_html=tmp_p / "net.html", top_genes=25, top_edges=80)
         assert html_p.exists() and html_p.stat().st_size > 2000
+        html_sub = sd.plot_interactive_network(
+            obj, output_html=tmp_p / "net_sub.html", genes=top_set, include_neighbors=False, top_edges=80
+        )
+        html_nbr = sd.plot_interactive_network(
+            obj, output_html=tmp_p / "net_nbr.html", genes=top_set, include_neighbors=True, top_edges=120
+        )
+        assert html_sub.exists() and html_nbr.exists() and html_nbr.stat().st_size >= html_sub.stat().st_size
         f5, _ = sd.plot_rewiring_quadrant(obj, save_path=tmp_p / "quad.png"); plt.close(f5)
         f6, _ = sd.plot_gene_ego_rewiring(obj, top_g, save_path=tmp_p / "ego.png"); plt.close(f6)
         f7, _ = sd.plot_sc_zscore_heatmap(obj, top_genes=10, save_path=tmp_p / "hm.png"); plt.close(f7)
