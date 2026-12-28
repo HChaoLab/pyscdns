@@ -882,6 +882,244 @@ def plot_interactive_network(
 
 
 # =============================================================================
+# 5b. Static Publication-Grade Perturbation Network (PNG / PDF / SVG)
+# =============================================================================
+def _fruchterman_reingold_layout(
+    n_nodes: int,
+    edges_idx: Sequence[Tuple[int, int, float]],
+    seed: Optional[int] = 42,
+    n_iter: int = 120,
+) -> np.ndarray:
+    """Deterministic pure-NumPy Fruchterman-Reingold force-directed layout fallback."""
+    rng = np.random.default_rng(seed)
+    if n_nodes == 0:
+        return np.zeros((0, 2), dtype=np.float64)
+    if n_nodes == 1:
+        return np.zeros((1, 2), dtype=np.float64)
+
+    pos = rng.uniform(-1.0, 1.0, size=(n_nodes, 2))
+    k_opt = 1.0 / np.sqrt(float(n_nodes))
+    temp = 0.25
+    for _ in range(n_iter):
+        disp = np.zeros_like(pos)
+        # Repulsive forces
+        diff = pos[:, None, :] - pos[None, :, :]
+        dist = np.sqrt(np.sum(diff * diff, axis=-1) + 1e-6)
+        rep = (k_opt * k_opt) / dist
+        np.fill_diagonal(rep, 0.0)
+        disp += np.sum(diff * (rep / dist)[:, :, None], axis=1)
+
+        # Attractive forces along weighted edges
+        for u, v, w in edges_idx:
+            delta = pos[u] - pos[v]
+            d = float(np.sqrt(delta[0] * delta[0] + delta[1] * delta[1] + 1e-6))
+            att = (d * d / k_opt) * (0.5 + 0.5 * w)
+            step = (delta / d) * att
+            disp[u] -= step
+            disp[v] += step
+
+        disp_len = np.sqrt(np.sum(disp * disp, axis=1, keepdims=True) + 1e-9)
+        pos += (disp / disp_len) * np.minimum(disp_len, temp)
+        pos -= pos.mean(axis=0, keepdims=True)
+        temp *= 0.96
+
+    scale = np.max(np.abs(pos))
+    if scale > 1e-9:
+        pos = pos / scale
+    return pos
+
+
+def plot_network(
+    scdns_obj,
+    top_genes: Optional[int] = 30,
+    genes: Optional[Sequence[str]] = None,
+    include_neighbors: bool = False,
+    top_edges: int = 150,
+    col_zs: str = "combined_z",
+    node_color: str = "log2fc",
+    layout: str = "spring",
+    ident_up: Optional[str] = None,
+    seed: Optional[int] = 42,
+    figsize: Tuple[float, float] = (11.2, 8.6),
+    title: Optional[str] = None,
+    save_path: Optional[Union[str, Path]] = None,
+):
+    """Plot a static publication-grade perturbation network (PNG/PDF/SVG).
+
+    Visual encoding matches `plot_interactive_network`:
+    - **Edge width**: Fused divergence (`Div.chiSquare.LR + 0.5*(cDiv_D1 + cDiv_D2)`)
+    - **Edge color**: ΔDREMI (`max_DREMI(B) - max_DREMI(A)`, Red = gain, Blue = loss)
+    - **Node size**: Gene perturbation strength (`combined_z` / `col_zs`)
+    - **Node color**: `avg_log2FC` (default) or `combined_z` (`node_color="z"`)
+    - Supports custom gene sets (`genes=[...]`) and `include_neighbors=True/False`.
+    """
+    plt, mcolors = _require_matplotlib()
+    from matplotlib.collections import LineCollection
+    from matplotlib.lines import Line2D
+    import matplotlib.patheffects as pe
+
+    zs = scdns_obj.zscore.copy()
+    if "avg_log2FC" not in zs.columns:
+        lfc = _compute_log2fc(scdns_obj, ident_up=ident_up)
+        zs["avg_log2FC"] = lfc.reindex(zs["Gene"]).to_numpy(dtype=np.float64)
+    zs_idx = zs.set_index("Gene")
+
+    net = scdns_obj.network.copy().reset_index(drop=True)
+    fused_div = _get_fused_edge_divergence(net)
+    dremi_a, dremi_b, lbl_a, lbl_b = _get_edge_dremi_pair(net, scdns_obj.uni_case)
+    net["_fused_div"] = fused_div
+    net["_delta_dremi"] = dremi_b - dremi_a
+
+    custom_mode = genes is not None
+    if custom_mode:
+        keep_genes = set(map(str, genes))
+    elif top_genes is not None:
+        keep_genes = set(zs.sort_values(col_zs, ascending=False).head(int(top_genes))["Gene"].astype(str))
+    else:
+        keep_genes = set(zs["Gene"].astype(str))
+
+    src_s = net.iloc[:, 0].astype(str)
+    tgt_s = net.iloc[:, 1].astype(str)
+    if include_neighbors:
+        sub_net = net[src_s.isin(keep_genes) | tgt_s.isin(keep_genes)].copy()
+    else:
+        sub_net = net[src_s.isin(keep_genes) & tgt_s.isin(keep_genes)].copy()
+        if len(sub_net) == 0 and not custom_mode:
+            sub_net = net[src_s.isin(keep_genes) | tgt_s.isin(keep_genes)].copy()
+    sub_net = sub_net.sort_values("_fused_div", ascending=False).head(int(top_edges)).reset_index(drop=True)
+
+    active_genes = sorted(set(sub_net.iloc[:, 0].astype(str)).union(set(sub_net.iloc[:, 1].astype(str))))
+    if custom_mode and not include_neighbors:
+        for g in sorted(keep_genes):
+            if g in zs_idx.index and g not in active_genes:
+                active_genes.append(g)
+        active_genes = sorted(active_genes)
+
+    g2i = {g: i for i, g in enumerate(active_genes)}
+    n_nodes = len(active_genes)
+
+    # Compute node positions
+    max_div = float(sub_net["_fused_div"].max()) if len(sub_net) else 1.0
+    edges_w = [
+        (g2i[str(r.iloc[0])], g2i[str(r.iloc[1])], float(r["_fused_div"]) / max(max_div, 1e-9))
+        for _, r in sub_net.iterrows()
+    ]
+
+    pos: Optional[np.ndarray] = None
+    if layout == "circular":
+        ang = np.linspace(0, 2 * np.pi, n_nodes, endpoint=False)
+        pos = np.column_stack([np.cos(ang), np.sin(ang)])
+    else:
+        try:
+            import networkx as nx
+
+            g_nx = nx.Graph()
+            for i in range(n_nodes):
+                g_nx.add_node(i)
+            for u, v, w in edges_w:
+                g_nx.add_edge(u, v, weight=0.3 + w)
+            if layout == "kamada_kawai" and n_nodes > 1:
+                pos_dict = nx.kamada_kawai_layout(g_nx)
+            else:
+                k_sp = 1.6 / np.sqrt(max(n_nodes, 1))
+                pos_dict = nx.spring_layout(g_nx, weight="weight", k=k_sp, seed=seed, iterations=120)
+            pos = np.array([pos_dict[i] for i in range(n_nodes)], dtype=np.float64)
+        except Exception:
+            pos = _fruchterman_reingold_layout(n_nodes, edges_w, seed=seed)
+
+    # Node attributes
+    node_z = np.array([float(zs_idx.loc[g, col_zs]) if g in zs_idx.index else 0.0 for g in active_genes])
+    node_lfc = np.array([float(zs_idx.loc[g, "avg_log2FC"]) if g in zs_idx.index else 0.0 for g in active_genes])
+    is_sel = np.array([g in keep_genes for g in active_genes], dtype=bool)
+    has_neighbors = bool(np.any(~is_sel))
+
+    z_pos = np.maximum(node_z, 0.0)
+    z_max = max(float(z_pos.max()), 1.0)
+    node_sizes = 120.0 + 780.0 * (z_pos / z_max)
+
+    fig, ax = plt.subplots(figsize=figsize, dpi=150)
+    fig.patch.set_facecolor("white")
+    ax.set_facecolor("white")
+
+    # Draw edges with LineCollection (width = fused div, color = ΔDREMI)
+    if len(sub_net) > 0:
+        segs = np.array([[pos[g2i[str(r.iloc[0])]], pos[g2i[str(r.iloc[1])]]] for _, r in sub_net.iterrows()])
+        ed_div = sub_net["_fused_div"].to_numpy(dtype=np.float64)
+        ed_delta = sub_net["_delta_dremi"].to_numpy(dtype=np.float64)
+        lim_d = max(float(np.percentile(np.abs(ed_delta), 98)), 0.1)
+        ed_widths = 0.7 + 3.8 * (ed_div / max(max_div, 1e-9))
+        norm_ed = mcolors.TwoSlopeNorm(vmin=-lim_d, vcenter=0.0, vmax=lim_d)
+        lc = LineCollection(segs, cmap="RdBu_r", norm=norm_ed, linewidths=ed_widths, alpha=0.68, zorder=1)
+        lc.set_array(ed_delta)
+        ax.add_collection(lc)
+        cbar_e = fig.colorbar(lc, ax=ax, fraction=0.028, pad=0.02, shrink=0.58)
+        cbar_e.set_label(f"Edge ΔDREMI ({lbl_b} − {lbl_a})", fontsize=9.5)
+
+    # Draw nodes
+    if node_color == "z":
+        norm_nd = mcolors.Normalize(vmin=float(node_z.min()), vmax=max(float(node_z.max()), float(node_z.min()) + 1e-6))
+        cmap_nd = "YlOrRd"
+        c_vals = node_z
+        c_lbl = f"Node {col_zs}"
+    else:
+        lim_lfc = max(float(np.max(np.abs(node_lfc))), 0.5)
+        norm_nd = mcolors.TwoSlopeNorm(vmin=-lim_lfc, vcenter=0.0, vmax=lim_lfc)
+        cmap_nd = "coolwarm"
+        c_vals = node_lfc
+        c_lbl = "Node avg_log2FC"
+
+    edge_cols = ["#F59E0B" if (has_neighbors and s) else "#1E293B" for s in is_sel]
+    edge_lws = [2.4 if (has_neighbors and s) else 1.0 for s in is_sel]
+    sc = ax.scatter(
+        pos[:, 0], pos[:, 1], s=node_sizes, c=c_vals, cmap=cmap_nd, norm=norm_nd,
+        edgecolors=edge_cols, linewidths=edge_lws, alpha=0.94, zorder=3,
+    )
+    cbar_n = fig.colorbar(sc, ax=ax, fraction=0.028, pad=0.09, shrink=0.58)
+    cbar_n.set_label(c_lbl, fontsize=9.5)
+
+    # Node labels with crisp white halo
+    halo = [pe.withStroke(linewidth=2.6, foreground="white")]
+    for i, g in enumerate(active_genes):
+        fw = "bold" if (not has_neighbors or is_sel[i]) else "normal"
+        fs = 9.0 if (not has_neighbors or is_sel[i]) else 7.8
+        col_txt = "#0F172A" if (not has_neighbors or is_sel[i]) else "#475569"
+        ax.text(
+            pos[i, 0], pos[i, 1] + 0.045, g,
+            ha="center", va="bottom", fontsize=fs, fontweight=fw, color=col_txt,
+            path_effects=halo, zorder=4,
+        )
+
+    # Legend for node size & selected vs neighbor
+    handles = [
+        Line2D([0], [0], marker="o", color="w", markerfacecolor="#94A3B8", markeredgecolor="#1E293B",
+               markersize=6, label=f"Low {col_zs}"),
+        Line2D([0], [0], marker="o", color="w", markerfacecolor="#94A3B8", markeredgecolor="#1E293B",
+               markersize=12, label=f"High {col_zs} ({z_max:.1f})"),
+        Line2D([0], [0], color="#64748B", lw=1.0, label="Thin edge: low Div"),
+        Line2D([0], [0], color="#64748B", lw=3.8, label="Thick edge: high Div"),
+    ]
+    if has_neighbors:
+        handles.insert(0, Line2D([0], [0], marker="o", color="w", markerfacecolor="#E2E8F0",
+                                 markeredgecolor="#F59E0B", markeredgewidth=2.2, markersize=9, label="Selected Gene Set"))
+        handles.insert(1, Line2D([0], [0], marker="o", color="w", markerfacecolor="#E2E8F0",
+                                 markeredgecolor="#1E293B", markeredgewidth=1.0, markersize=8, label="1-hop Neighbor"))
+    ax.legend(handles=handles, loc="lower left", fontsize=8.2, frameon=True, facecolor="white", framealpha=0.92)
+
+    pad = 0.18
+    ax.set_xlim(float(pos[:, 0].min()) - pad, float(pos[:, 0].max()) + pad)
+    ax.set_ylim(float(pos[:, 1].min()) - pad, float(pos[:, 1].max()) + pad)
+    ax.axis("off")
+    ax.set_title(
+        title or f"scDNS Perturbation Network ({lbl_a} vs {lbl_b} | {n_nodes} genes, {len(sub_net)} edges)",
+        fontsize=12.5, fontweight="bold", pad=10,
+    )
+    plt.tight_layout()
+    if save_path is not None:
+        fig.savefig(save_path, dpi=220, bbox_inches="tight")
+    return fig, ax
+
+
+# =============================================================================
 # 6. Edge-Level DREMI Rewiring Quadrant (Gain vs Loss vs Rewired)
 # =============================================================================
 def plot_rewiring_quadrant(

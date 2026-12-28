@@ -175,12 +175,13 @@ def test_plotting_suite():
             obj, output_html=tmp_p / "net_nbr.html", genes=top_set, include_neighbors=True, top_edges=120
         )
         assert html_sub.exists() and html_nbr.exists() and html_nbr.stat().st_size >= html_sub.stat().st_size
+        f_net, _ = sd.plot_network(obj, genes=top_set, include_neighbors=True, top_edges=100, save_path=tmp_p / "net.png"); plt.close(f_net)
         f5, _ = sd.plot_rewiring_quadrant(obj, save_path=tmp_p / "quad.png"); plt.close(f5)
         f6, _ = sd.plot_gene_ego_rewiring(obj, top_g, save_path=tmp_p / "ego.png"); plt.close(f6)
         f7, _ = sd.plot_sc_zscore_heatmap(obj, top_genes=10, save_path=tmp_p / "hm.png"); plt.close(f7)
-        for fn in ["fc_z.png", "dens.png", "sc_g.png", "sc_set.png", "quad.png", "ego.png", "hm.png"]:
+        for fn in ["fc_z.png", "dens.png", "sc_g.png", "sc_set.png", "net.png", "quad.png", "ego.png", "hm.png"]:
             assert (tmp_p / fn).exists()
-    print("[PASS] test_plotting_suite (all 8 static + interactive plots)")
+    print("[PASS] test_plotting_suite (all 9 static + interactive plots)")
 
 
 if __name__ == "__main__":

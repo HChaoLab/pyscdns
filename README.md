@@ -198,6 +198,12 @@ sd.plot_interactive_network(
     include_neighbors=True, top_edges=200,
 )
 
+# 5b. Static publication-grade network figure (PNG / PDF / SVG, same visual encoding & `include_neighbors`)
+sd.plot_network(
+    obj, genes=["RPL22", "RPS27", "RPS25", "RPL41", "RPL30"],
+    include_neighbors=True, top_edges=120, save_path="scdns_network.png",
+)
+
 # 6. Edge-level DREMI(A) vs DREMI(B) gain/loss/rewired quadrant plot
 sd.plot_rewiring_quadrant(obj, top_label=10, save_path="rewiring_quadrant.png")
 
@@ -211,6 +217,9 @@ sd.plot_sc_zscore_heatmap(obj, top_genes=20, save_path="sczscore_heatmap.png")
 ### Visualization Showcase (Real `PANC1GEM24H` Dataset: `CTRL` vs `GEM24H`)
 
 - **Interactive Draggable Network**: Download and open [docs/scdns_interactive_network.html](docs/scdns_interactive_network.html) in any browser to drag/pin nodes, zoom/pan, search genes, filter edges live by fused divergence & `|ΔDREMI|`, and export PNG.
+
+**Static Perturbation Network (`plot_network`, Selected Core Genes + 1-hop Neighbors)**:
+![Static Perturbation Network](docs/figures/demo_static_network.png)
 
 | Expression vs Network Perturbation (`plot_diff_fc_zscore`) | Edge Rewiring Quadrant (`plot_rewiring_quadrant`) |
 |---|---|
@@ -250,3 +259,19 @@ Evaluated on a real scRNA-seq subset (`PANC1GEM24H`: 350 genes × 600 cells [250
 ![Accuracy Parity](docs/figures/pyscdns_vs_R_accuracy_comparison.png)
 
 ![Speed Comparison](docs/figures/pyscdns_vs_R_speed_comparison.png)
+
+---
+
+## Citation
+
+If you use **pyscdns** or **scDNS** in your research, please cite:
+
+> *scDNS: Characterizing Gene Perturbations in Single Cells via Network Divergence Analysis.* (2025). Original R framework: [https://github.com/HChaoLab/scDNS](https://github.com/HChaoLab/scDNS)
+
+### Related Method References
+- **DREMI / DREVI**: Krishnaswamy, S. *et al.* Conditional density-based analysis of T cell signaling in single-cell data. *Science* **346**, 1250689 (2014).
+- **MAGIC**: van Dijk, D. *et al.* Recovering Gene Interactions from Single-Cell Data Using Data Diffusion. *Cell* **174**, 716–729 (2018).
+
+## License
+
+Permission is granted for academic and research use only. Commercial use is strictly prohibited without prior written permission.
