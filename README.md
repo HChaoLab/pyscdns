@@ -1,6 +1,8 @@
 # pyscdns
 
-**pyscdns** is a high-performance Python implementation of **[HChaoLab/scDNS](https://github.com/HChaoLab/scDNS)** (*Characterizing Gene Perturbations in Single Cells via Network Divergence Analysis*), providing **1:1 functional parity** with R `scDNS` v0.2.1 while accelerating the full 4-step workflow by **7×+ over 8-core R** (~40×+ over single-core R).
+**pyscdns** is a high-performance Python implementation of **[HChaoLab/scDNS](https://github.com/HChaoLab/scDNS)** (*Characterizing Gene Perturbations in Single Cells via Network Divergence Analysis*, *Nature Communications* 2026), providing **1:1 functional parity** with R `scDNS` v0.2.1 while accelerating the full 4-step workflow by **7×+ over 8-core R** (~40×+ over single-core R).
+
+![pyscdns Graphical Abstract](docs/figures/pyscdns_graphical_abstract.png)
 
 > **Note**: `pyscdns` is the direct Python acceleration of the two-condition `scDNS` algorithm, distinct from `scDNSpy` (the multi-sample CBAM-CNN / GATv2 deep-learning extension).
 
