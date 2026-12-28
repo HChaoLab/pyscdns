@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 import numpy as np
 import pandas as pd
 from scipy import sparse
+from scipy.optimize import curve_fit
 from scipy.stats import mannwhitneyu
 
 from .density_cpu import compute_conditional_density
@@ -184,18 +185,168 @@ def plot_diff_fc_zscore(
 
 
 # =============================================================================
-# 2. 2D Joint & Conditional Density Comparison (densityCompare equivalent)
+# 2. 2D Joint & Conditional Density Comparison (densityCompare + DREMI curves)
 # =============================================================================
+def _loess_1d(x: np.ndarray, y: np.ndarray, x_eval: np.ndarray, span: float = 0.45) -> np.ndarray:
+    """Zero-dependency tricube-weighted local linear regression (LOESS)."""
+    n = len(x)
+    k = max(3, int(np.ceil(span * n)))
+    y_out = np.empty_like(x_eval, dtype=np.float64)
+    for i, x0 in enumerate(x_eval):
+        dists = np.abs(x - x0)
+        h = np.partition(dists, min(k - 1, n - 1))[min(k - 1, n - 1)]
+        h = max(h, 1e-8)
+        u = np.clip(dists / (h * 1.001), 0.0, 1.0)
+        w = (1.0 - u ** 3) ** 3
+        sw = np.sum(w)
+        if sw <= 1e-12:
+            y_out[i] = float(np.mean(y))
+            continue
+        xm = np.sum(w * x) / sw
+        ym = np.sum(w * y) / sw
+        var_x = np.sum(w * (x - xm) ** 2)
+        if var_x > 1e-12:
+            slope = np.sum(w * (x - xm) * (y - ym)) / var_x
+            y_out[i] = ym + slope * (x0 - xm)
+        else:
+            y_out[i] = ym
+    return y_out
+
+
+def _fit_conditional_curves(x: np.ndarray, y: np.ndarray) -> Dict[str, Any]:
+    """Fit DREMI/DREVI conditional response models: Linear, Sigmoid, Double Sigmoid, and LOESS."""
+    x = np.asarray(x, dtype=np.float64)
+    y = np.asarray(y, dtype=np.float64)
+    if len(x) < 4:
+        return {"models": {}, "best_model": None}
+
+    x_dense = np.linspace(float(x.min()), float(x.max()), 120)
+    ss_tot = float(np.sum((y - np.mean(y)) ** 2))
+
+    def _r2(y_pred: np.ndarray) -> float:
+        if ss_tot <= 1e-12:
+            return 0.0
+        return float(1.0 - np.sum((y - y_pred) ** 2) / ss_tot)
+
+    models: Dict[str, Dict[str, Any]] = {}
+
+    # 1. Linear fit
+    try:
+        coef = np.polyfit(x, y, 1)
+        y_hat = np.polyval(coef, x)
+        models["Linear"] = {
+            "x_dense": x_dense,
+            "y_dense": np.polyval(coef, x_dense),
+            "r2": _r2(y_hat),
+        }
+    except Exception:
+        pass
+
+    # 2. Sigmoid (logistic / Hill-like) fit
+    y_span = float(np.max(y) - np.min(y))
+    x_mid = float(np.median(x))
+    slope_sign = 1.0 if (np.corrcoef(x, y)[0, 1] >= 0) else -1.0
+    if y_span > 1e-8:
+        def _sig(xx, A, k, x0, B):
+            z = np.clip(-k * (xx - x0), -60.0, 60.0)
+            return A / (1.0 + np.exp(z)) + B
+
+        try:
+            p0 = [y_span, slope_sign * 0.5, x_mid, float(np.min(y))]
+            popt, _ = curve_fit(_sig, x, y, p0=p0, maxfev=5000)
+            y_hat = _sig(x, *popt)
+            models["Sigmoid"] = {
+                "x_dense": x_dense,
+                "y_dense": _sig(x_dense, *popt),
+                "r2": _r2(y_hat),
+            }
+        except Exception:
+            pass
+
+        # 3. Double Sigmoid fit
+        def _dsig(xx, A1, k1, x01, A2, k2, x02, B):
+            z1 = np.clip(-k1 * (xx - x01), -60.0, 60.0)
+            z2 = np.clip(-k2 * (xx - x02), -60.0, 60.0)
+            return A1 / (1.0 + np.exp(z1)) + A2 / (1.0 + np.exp(z2)) + B
+
+        if len(x) >= 8:
+            try:
+                p0_d = [
+                    y_span * 0.5, slope_sign * 0.6, float(np.quantile(x, 0.3)),
+                    y_span * 0.5, slope_sign * 0.6, float(np.quantile(x, 0.7)),
+                    float(np.min(y)),
+                ]
+                popt_d, _ = curve_fit(_dsig, x, y, p0=p0_d, maxfev=8000)
+                y_hat_d = _dsig(x, *popt_d)
+                models["Double Sigmoid"] = {
+                    "x_dense": x_dense,
+                    "y_dense": _dsig(x_dense, *popt_d),
+                    "r2": _r2(y_hat_d),
+                }
+            except Exception:
+                pass
+
+    # 4. LOESS fit
+    try:
+        y_hat_l = _loess_1d(x, y, x, span=0.45)
+        y_dense_l = _loess_1d(x, y, x_dense, span=0.45)
+        models["LOESS"] = {
+            "x_dense": x_dense,
+            "y_dense": y_dense_l,
+            "r2": _r2(y_hat_l),
+        }
+    except Exception:
+        pass
+
+    best = max(models.keys(), key=lambda m: models[m]["r2"]) if models else None
+    return {"models": models, "best_model": best}
+
+
+def _extract_drevi_peaks(mat: np.ndarray, axis: int) -> Tuple[np.ndarray, np.ndarray]:
+    """Extract conditional-density ridge peaks along axis=0 (y|x) or axis=1 (x|y) in [0, nx] coords."""
+    nx = mat.shape[0]
+    xs, ys = [], []
+    if axis == 0:
+        # For each G1 column gx, find G2 row gy maximizing density
+        for gx in range(nx):
+            col = mat[:, gx]
+            if float(np.max(col)) > 1e-12:
+                gy = int(np.argmax(col))
+                xs.append(gx + 0.5)
+                ys.append(gy + 0.5)
+    else:
+        # For each G2 row gy, find G1 col gx maximizing density
+        for gy in range(nx):
+            row = mat[gy, :]
+            if float(np.max(row)) > 1e-12:
+                gx = int(np.argmax(row))
+                xs.append(gy + 0.5)
+                ys.append(gx + 0.5)
+    return np.asarray(xs, dtype=np.float64), np.asarray(ys, dtype=np.float64)
+
+
 def plot_density_compare(
     scdns_obj,
     gene1: str,
     gene2: Optional[str] = None,
     edge_idx: Optional[int] = None,
     cmap: str = "magma",
-    figsize: Tuple[float, float] = (11.5, 7.2),
+    fit_curve: bool = True,
+    curve_models: str = "all",
+    figsize: Tuple[float, float] = (12.8, 7.6),
     save_path: Optional[Union[str, Path]] = None,
 ):
-    """Plot 2D joint density (DS) and conditional densities (cDS_1, cDS_2) across both conditions."""
+    """Plot 2D joint density (DS) and DREVI conditional densities (cDS_1, cDS_2) with DREMI curve fits.
+
+    Parameters
+    ----------
+    fit_curve : bool, default True
+        Overlay DREMI/DREVI conditional response curve fits (Linear, Sigmoid, Double Sigmoid, LOESS)
+        on the cDS_1 and cDS_2 panels.
+    curve_models : {'all', 'best'}, default 'all'
+        'all' overlays all converged DREMI models with their R^2 values;
+        'best' overlays only the highest-R^2 model.
+    """
     plt, _ = _require_matplotlib()
     net = scdns_obj.network.reset_index(drop=True)
     src = net.iloc[:, 0].astype(str)
@@ -224,30 +375,77 @@ def plot_density_compare(
     ds_b, c1_b, c2_b = compute_conditional_density(scdns_obj.jdensity_b[edge_idx : edge_idx + 1], nx=nx)
 
     lbl_a, lbl_b = scdns_obj.uni_case[0], scdns_obj.uni_case[1]
-    mats = [
-        (ds_a[0].reshape(nx, nx), f"{lbl_a}: Joint DS"),
-        (c1_a[0].reshape(nx, nx), f"{lbl_a}: cDS ({g2} | {g1})"),
-        (c2_a[0].reshape(nx, nx), f"{lbl_a}: cDS ({g1} | {g2})"),
-        (ds_b[0].reshape(nx, nx), f"{lbl_b}: Joint DS"),
-        (c1_b[0].reshape(nx, nx), f"{lbl_b}: cDS ({g2} | {g1})"),
-        (c2_b[0].reshape(nx, nx), f"{lbl_b}: cDS ({g1} | {g2})"),
+    # panel tuple: (matrix, title, drevi_axis) where drevi_axis=None for Joint DS, 0 for G2|G1, 1 for G1|G2
+    panels = [
+        (ds_a[0].reshape(nx, nx), f"{lbl_a}: Joint DS", None),
+        (c1_a[0].reshape(nx, nx), f"{lbl_a}: DREVI ({g2} | {g1})", 0),
+        (c2_a[0].reshape(nx, nx), f"{lbl_a}: DREVI ({g1} | {g2})", 1),
+        (ds_b[0].reshape(nx, nx), f"{lbl_b}: Joint DS", None),
+        (c1_b[0].reshape(nx, nx), f"{lbl_b}: DREVI ({g2} | {g1})", 0),
+        (c2_b[0].reshape(nx, nx), f"{lbl_b}: DREVI ({g1} | {g2})", 1),
     ]
 
+    curve_styles = {
+        "Linear": {"color": "#38BDF8", "ls": "--", "lw": 1.6},
+        "Sigmoid": {"color": "#22C55E", "ls": "-", "lw": 2.0},
+        "Double Sigmoid": {"color": "#FACC15", "ls": "-.", "lw": 1.8},
+        "LOESS": {"color": "#FFFFFF", "ls": ":", "lw": 2.0},
+    }
+
+    ticks = [0, 5, 10, 15, 20] if nx == 20 else np.linspace(0, nx, 5)
     fig, axes = plt.subplots(2, 3, figsize=figsize, dpi=150)
     dremi_a, dremi_b, _, _ = _get_edge_dremi_pair(net, scdns_obj.uni_case)
     div_val = float(net.loc[edge_idx, "Div"])
     fig.suptitle(
-        f"2D Interaction Density Comparison: {g1} — {g2}  "
+        f"2D Interaction Density & DREVI Response Curves: {g1} — {g2}  "
         f"(Div={div_val:.3f}, DREMI: {dremi_a[edge_idx]:.3f} → {dremi_b[edge_idx]:.3f})",
         fontsize=12.5, fontweight="bold", y=0.98,
     )
 
-    for ax, (mat, title) in zip(axes.ravel(), mats):
-        im = ax.imshow(mat, origin="lower", aspect="auto", cmap=cmap, interpolation="bilinear")
+    for ax, (mat, title, drevi_axis) in zip(axes.ravel(), panels):
+        im = ax.imshow(
+            mat, origin="lower", aspect="equal", cmap=cmap,
+            interpolation="bilinear", extent=[0, nx, 0, nx],
+        )
+        ax.set_xlim(0, nx)
+        ax.set_ylim(0, nx)
+        ax.set_xticks(ticks)
+        ax.set_yticks(ticks)
         ax.set_title(title, fontsize=10.5, fontweight="bold")
         ax.set_xlabel(f"{g1} bin")
         ax.set_ylabel(f"{g2} bin")
         fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+
+        if fit_curve and drevi_axis is not None:
+            px, py = _extract_drevi_peaks(mat, axis=drevi_axis)
+            if len(px) >= 4:
+                fit_res = _fit_conditional_curves(px, py)
+                models = fit_res["models"]
+                best = fit_res["best_model"]
+                # Plot peak ridge points
+                if drevi_axis == 0:
+                    ax.scatter(px, py, s=14, color="#FFFFFF", edgecolors="#0F172A", lw=0.5, alpha=0.85, zorder=4)
+                else:
+                    ax.scatter(py, px, s=14, color="#FFFFFF", edgecolors="#0F172A", lw=0.5, alpha=0.85, zorder=4)
+
+                to_draw = list(models.keys()) if curve_models == "all" else ([best] if best else [])
+                for m_name in to_draw:
+                    m_info = models[m_name]
+                    st = curve_styles.get(m_name, {"color": "white", "ls": "-", "lw": 1.6})
+                    xd = np.clip(m_info["x_dense"], 0.0, float(nx))
+                    yd = np.clip(m_info["y_dense"], 0.0, float(nx))
+                    lbl_txt = f"{m_name} ($R^2$={m_info['r2']:.2f})"
+                    if m_name == best and curve_models == "all":
+                        lbl_txt += "*"
+                    if drevi_axis == 0:
+                        ax.plot(xd, yd, color=st["color"], linestyle=st["ls"], linewidth=st["lw"], label=lbl_txt, zorder=5)
+                    else:
+                        ax.plot(yd, xd, color=st["color"], linestyle=st["ls"], linewidth=st["lw"], label=lbl_txt, zorder=5)
+                if to_draw:
+                    ax.legend(
+                        loc="upper left", fontsize=7.0, frameon=True,
+                        facecolor=(0.06, 0.09, 0.16, 0.72), edgecolor="none", labelcolor="white",
+                    )
 
     plt.tight_layout(rect=[0, 0, 1, 0.94])
     if save_path is not None:
