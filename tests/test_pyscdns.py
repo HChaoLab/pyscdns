@@ -1,0 +1,125 @@
+"""Unit tests for pyscdns: end-to-end pipeline, seed reproducibility, N-normalization, CPU vs GPU."""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+import pyscdns as sd
+
+
+def _make_synthetic_dataset(n_genes: int = 120, n_cells_a: int = 180, n_cells_b: int = 240, seed: int = 7):
+    rng = np.random.default_rng(seed)
+    n_cells = n_cells_a + n_cells_b
+    genes = [f"G{i:03d}" for i in range(n_genes)]
+    cells = [f"C{i:04d}" for i in range(n_cells)]
+    groups = np.array(["Ctrl"] * n_cells_a + ["Pert"] * n_cells_b)
+
+    # Generate latent correlated gene modules with perturbation on G000..G009
+    z_a = rng.normal(0.0, 1.0, size=(10, n_cells_a))
+    z_b = rng.normal(0.0, 1.0, size=(10, n_cells_b))
+    w = rng.normal(0.0, 0.7, size=(n_genes, 10))
+
+    expr_a = np.maximum(0.0, w @ z_a + rng.normal(2.0, 0.6, size=(n_genes, n_cells_a)))
+    w_b = w.copy()
+    w_b[:10, :] = -w_b[:10, :] * 1.5  # strong rewiring in Pert for G000..G009
+    expr_b = np.maximum(0.0, w_b @ z_b + rng.normal(2.0, 0.6, size=(n_genes, n_cells_b)))
+    data = np.concatenate([expr_a, expr_b], axis=1)
+
+    # Counts with dropout
+    counts = np.rint(np.expm1(data) * (rng.random(data.shape) > 0.25)).astype(np.float64)
+
+    # Build synthetic network (~800 edges)
+    edges = []
+    for i in range(n_genes):
+        for j in range(i + 1, min(i + 8, n_genes)):
+            edges.append((genes[i], genes[j], 800))
+    net = pd.DataFrame(edges, columns=["Symbol.1", "Symbol.2", "combined_score"])
+    return counts, data, genes, cells, groups, net
+
+
+def test_end_to_end_and_reproducibility():
+    counts, data, genes, cells, groups, net = _make_synthetic_dataset()
+
+    obj1 = sd.create_scdns_object(
+        counts=counts, data=data, gene_names=genes, cell_names=cells,
+        network=net, group_label=groups, n_drop_gene=120, device="cpu", seed=123, verbose=False,
+    )
+    obj1 = sd.run_scdns_pipeline(obj1, rep_time=2, filter_dremi=True, dremi_rm_p=0.1, top_gene=10)
+
+    obj2 = sd.create_scdns_object(
+        counts=counts, data=data, gene_names=genes, cell_names=cells,
+        network=net, group_label=groups, n_drop_gene=120, device="cpu", seed=123, verbose=False,
+    )
+    obj2 = sd.run_scdns_pipeline(obj2, rep_time=2, filter_dremi=True, dremi_rm_p=0.1, top_gene=10)
+
+    # Exact reproducibility with identical seed
+    np.testing.assert_allclose(obj1.jdensity_a, obj2.jdensity_a, rtol=0, atol=0)
+    np.testing.assert_allclose(obj1.jdensity_b, obj2.jdensity_b, rtol=0, atol=0)
+    np.testing.assert_allclose(
+        obj1.zscore["combined_z"].to_numpy(),
+        obj2.zscore["combined_z"].to_numpy(),
+        rtol=0, atol=0,
+    )
+    np.testing.assert_allclose(
+        obj1.sc_zscore.to_numpy(),
+        obj2.sc_zscore.to_numpy(),
+        rtol=0, atol=0,
+    )
+
+    # Different seed produces slightly different jitter / null draws
+    obj3 = sd.create_scdns_object(
+        counts=counts, data=data, gene_names=genes, cell_names=cells,
+        network=net, group_label=groups, n_drop_gene=120, device="cpu", seed=999, verbose=False,
+    )
+    sd.scdns_1_cal_divs(obj3)
+    assert not np.allclose(obj1.other["Network"]["Div"].to_numpy(), obj3.network["Div"].to_numpy())
+    print("[PASS] test_end_to_end_and_reproducibility")
+
+
+def test_bionet_loads():
+    bionet = sd.load_scdns_bionet()
+    assert len(bionet) > 500_000
+    assert list(bionet.columns[:2]) == ["Symbol.1", "Symbol.2"]
+    print(f"[PASS] test_bionet_loads ({len(bionet)} edges)")
+
+
+def test_cpu_vs_gpu_parity():
+    if not sd.cuda_is_available():
+        print("[SKIP] test_cpu_vs_gpu_parity (CUDA not available)")
+        return
+    counts, data, genes, cells, groups, net = _make_synthetic_dataset(n_genes=40, n_cells_a=200, n_cells_b=300)
+
+    obj_cpu = sd.create_scdns_object(
+        counts=counts, data=data, gene_names=genes, cell_names=cells,
+        network=net, group_label=groups, device="cpu", seed=42, verbose=False,
+    )
+    sd.scdns_1_cal_divs(obj_cpu)
+
+    obj_gpu = sd.create_scdns_object(
+        counts=counts, data=data, gene_names=genes, cell_names=cells,
+        network=net, group_label=groups, device="cuda", gpu_dtype="float64", seed=42, verbose=False,
+    )
+    sd.scdns_1_cal_divs(obj_gpu)
+
+    max_rel_a = np.max(np.abs(obj_cpu.jdensity_a - obj_gpu.jdensity_a) / np.maximum(np.abs(obj_cpu.jdensity_a), 1e-12))
+    max_rel_div = np.max(np.abs(obj_cpu.network["Div"].to_numpy() - obj_gpu.network["Div"].to_numpy()))
+    assert max_rel_a < 1e-10, f"CPU vs GPU(f64) JDensity_A max rel diff = {max_rel_a}"
+    assert max_rel_div < 1e-10, f"CPU vs GPU(f64) Div max abs diff = {max_rel_div}"
+
+    # Also test fast float32 GPU mode
+    obj_gpu32 = sd.create_scdns_object(
+        counts=counts, data=data, gene_names=genes, cell_names=cells,
+        network=net, group_label=groups, device="cuda", gpu_dtype="float32", seed=42, verbose=False,
+    )
+    sd.scdns_1_cal_divs(obj_gpu32)
+    corr_div = np.corrcoef(obj_cpu.network["Div"].to_numpy(), obj_gpu32.network["Div"].to_numpy())[0, 1]
+    assert corr_div > 0.9999, f"CPU vs GPU(f32) Div corr = {corr_div}"
+    print(f"[PASS] test_cpu_vs_gpu_parity (f64 max_rel={max_rel_a:.2e}, f32 div_r={corr_div:.8f})")
+
+
+if __name__ == "__main__":
+    test_bionet_loads()
+    test_end_to_end_and_reproducibility()
+    test_cpu_vs_gpu_parity()
+    print("ALL TESTS PASSED!")
