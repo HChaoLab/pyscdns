@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>pyscdns Interactive Network</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0f172a; color: #e2e8f0; overflow: hidden; }
+  #toolbar {
+    position: fixed; top: 12px; left: 12px; z-index: 20;
+    background: rgba(15, 23, 42, 0.92); border: 1px solid #334155; border-radius: 10px;
+    padding: 12px 14px; width: 310px; backdrop-filter: blur(8px);
+    box-shadow: 0 10px 30px rgba(0,0,0,0.45);
+  }
+  #toolbar h1 { font-size: 14px; font-weight: 700; color: #f8fafc; margin-bottom: 6px; }
+  .sub { font-size: 11px; color: #94a3b8; margin-bottom: 10px; line-height: 1.4; }
+  .ctrl { margin-bottom: 9px; font-size: 12px; }
+  .ctrl label { display: flex; justify-content: space-between; margin-bottom: 3px; color: #cbd5e1; }
+  .ctrl input[type="range"] { width: 100%; accent-color: #38bdf8; }
+  .ctrl input[type="text"], .ctrl select {
+    width: 100%; padding: 5px 8px; border-radius: 6px; border: 1px solid #475569;
+    background: #1e293b; color: #f8fafc; font-size: 12px;
+  }
+  .btn-row { display: flex; gap: 6px; margin-top: 8px; }
+  button {
+    flex: 1; padding: 6px 8px; border-radius: 6px; border: 1px solid #475569;
+    background: #1e293b; color: #f1f5f9; font-size: 11.5px; cursor: pointer;
+  }
+  button:hover { background: #334155; }
+  #legend {
+    position: fixed; bottom: 12px; left: 12px; z-index: 20;
+    background: rgba(15, 23, 42, 0.92); border: 1px solid #334155; border-radius: 10px;
+    padding: 10px 14px; font-size: 11.5px; color: #cbd5e1;
+  }
+  .grad { height: 10px; width: 180px; border-radius: 4px; margin: 4px 0;
+          background: linear-gradient(90deg, #2563eb, #e2e8f0, #dc2626); }
+  .grad-lbl { display: flex; justify-content: space-between; font-size: 10.5px; color: #94a3b8; }
+  #tooltip {
+    position: fixed; pointer-events: none; z-index: 30; display: none;
+    background: rgba(15, 23, 42, 0.96); border: 1px solid #475569; border-radius: 8px;
+    padding: 8px 10px; font-size: 12px; color: #f8fafc; max-width: 260px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+  }
+  canvas { display: block; width: 100vw; height: 100vh; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+</style>
+</head>
+<body>
+<div id="toolbar">
+  <h1 id="title">pyscdns Interactive Network</h1>
+  <div class="sub" id="subtitle">Drag nodes to rearrange (double-click to unpin). Scroll to zoom, drag background to pan.</div>
+  <div class="ctrl">
+    <label><span>Search Gene</span></label>
+    <input id="searchBox" type="text" placeholder="Type gene symbol (e.g. RPL22)..." />
+  </div>
+  <div class="ctrl">
+    <label><span>Min Fused Divergence</span><span id="divVal">0.00</span></label>
+    <input id="divSlider" type="range" min="0" max="10" step="0.05" value="0" />
+  </div>
+  <div class="ctrl">
+    <label><span>Min |ΔDREMI|</span><span id="dremiVal">0.00</span></label>
+    <input id="dremiSlider" type="range" min="0" max="1" step="0.01" value="0" />
+  </div>
+  <div class="ctrl">
+    <label><span>Node Color</span></label>
+    <select id="nodeColorMode">
+      <option value="log2fc">avg_log2FC (Blue Down ↔ Red Up)</option>
+      <option value="z">Perturbation Strength (combined_z)</option>
+    </select>
+  </div>
+  <div class="btn-row">
+    <button id="btnReset">Reset View</button>
+    <button id="btnUnpin">Unpin All</button>
+    <button id="btnPng">Export PNG</button>
+  </div>
+</div>
+
+<div id="legend">
+  <div><b>Edge Width</b>: Fused Divergence &nbsp;|&nbsp; <b>Node Size</b>: Gene Perturbation (Z)</div>
+  <div style="margin-top:6px;"><b>Edge Color</b>: ΔDREMI (<span id="lblB">B</span> − <span id="lblA">A</span>)</div>
+  <div class="grad"></div>
+  <div class="grad-lbl"><span>Loss (−)</span><span>0</span><span>Gain (+)</span></div>
+</div>
+
+<div id="tooltip"></div>
+<canvas id="netCanvas"></canvas>
+
+<script>
+const DATA = {"title": "PANC1GEM24H Perturbation Network (CTRL vs GEM24H)", "label_a": "CTRL", "label_b": "GEM24H", "col_zs": "combined_z", "nodes": [{"id": "ACTG1", "z": 13.0805, "degree": 24, "log2fc": -0.5898, "padj": 8.701e-38}, {"id": "ATP5G1", "z": 8.5369, "degree": 17, "log2fc": -0.3868, "padj": 8.668e-17}, {"id": "BTF3", "z": 8.2179, "degree": 67, "log2fc": -0.3934, "padj": 1.167e-15}, {"id": "CCND1", "z": 7.9588, "degree": 18, "log2fc": -0.4598, "padj": 8.873e-15}, {"id": "EIF1", "z": 9.897, "degree": 36, "log2fc": 0.7338, "padj": 4.381e-22}, {"id": "EIF2S2", "z": 7.7749, "degree": 41, "log2fc": 0.5443, "padj": 3.63e-14}, {"id": "EPRS", "z": 10.8373, "degree": 53, "log2fc": 0.6589, "padj": 3.123e-26}, {"id": "FUS", "z": 8.7097, "degree": 20, "log2fc": 0.5491, "padj": 2.166e-17}, {"id": "GAPDH", "z": 8.4088, "degree": 37, "log2fc": -0.6428, "padj": 2.419e-16}, {"id": "HNRNPA2B1", "z": 14.2474, "degree": 21, "log2fc": -0.6458, "padj": 1.267e-44}, {"id": "HNRNPR", "z": 9.6466, "degree": 23, "log2fc": -0.4651, "padj": 4.155e-21}, {"id": "HNRNPU", "z": 10.0418, "degree": 24, "log2fc": -0.4493, "padj": 1.166e-22}, {"id": "HSPA5", "z": 8.6981, "degree": 21, "log2fc": 0.5487, "padj": 2.299e-17}, {"id": "ILF3", "z": 8.1953, "degree": 18, "log2fc": -0.096, "padj": 1.363e-15}, {"id": "MT-CYB", "z": 8.6541, "degree": 30, "log2fc": -0.8, "padj": 3.249e-17}, {"id": "MT-ND4L", "z": 9.8511, "degree": 28, "log2fc": -0.8218, "padj": 6.158e-22}, {"id": "NACA", "z": 12.5846, "degree": 63, "log2fc": -0.5005, "padj": 4.663e-35}, {"id": "NDUFB4", "z": 11.8643, "degree": 32, "log2fc": -0.6889, "padj": 2.966e-31}, {"id": "PFDN5", "z": 9.4368, "degree": 25, "log2fc": -0.2145, "padj": 2.992e-20}, {"id": "RPL10", "z": 9.8706, "degree": 82, "log2fc": -0.4846, "padj": 5.367e-22}, {"id": "RPL22", "z": 21.7694, "degree": 81, "log2fc": -1.1111, "padj": 7.398e-103}, {"id": "RPL30", "z": 14.8044, "degree": 88, "log2fc": -0.7819, "padj": 5.608e-48}, {"id": "RPL31", "z": 7.6887, "degree": 90, "log2fc": -0.3391, "padj": 6.941e-14}, {"id": "RPL41", "z": 14.6769, "degree": 70, "log2fc": -0.5334, "padj": 2.962e-47}, {"id": "RPL7A", "z": 8.1781, "degree": 91, "log2fc": -0.3916, "padj": 1.52e-15}, {"id": "RPL9", "z": 8.9475, "degree": 100, "log2fc": 0.5232, "padj": 2.704e-18}, {"id": "RPS25", "z": 14.8363, "degree": 90, "log2fc": -0.6238, "padj": 4.653e-48}, {"id": "RPS27", "z": 21.6216, "degree": 94, "log2fc": -1.2931, "padj": 9.204e-102}, {"id": "SRRM1", "z": 11.8381, "degree": 20, "log2fc": -0.545, "padj": 3.688e-31}, {"id": "SRSF2", "z": 10.3086, "degree": 22, "log2fc": -0.7479, "padj": 8.104e-24}, {"id": "TOMM7", "z": 9.6556, "degree": 25, "log2fc": -0.3347, "padj": 4.006e-21}, {"id": "TPT1", "z": 7.7947, "degree": 74, "log2fc": 0.4603, "padj": 3.198e-14}], "edges": [{"source": 20, "target": 25, "source_name": "RPL22", "target_name": "RPL9", "fused_div": 3.4374, "div": 6.2574, "dremi_a": 0.6181, "dremi_b": 0.5463, "delta_dremi": -0.0718}, {"source": 20, "target": 27, "source_name": "RPL22", "target_name": "RPS27", "fused_div": 3.3963, "div": 6.1396, "dremi_a": 0.6848, "dremi_b": 0.4666, "delta_dremi": -0.2182}, {"source": 27, "target": 4, "source_name": "RPS27", "target_name": "EIF1", "fused_div": 3.355, "div": 6.7394, "dremi_a": 0.4859, "dremi_b": 0.4063, "delta_dremi": -0.0796}, {"source": 20, "target": 23, "source_name": "RPL22", "target_name": "RPL41", "fused_div": 3.2933, "div": 6.0788, "dremi_a": 0.6546, "dremi_b": 0.5007, "delta_dremi": -0.1538}, {"source": 27, "target": 25, "source_name": "RPS27", "target_name": "RPL9", "fused_div": 3.2665, "div": 5.9922, "dremi_a": 0.6072, "dremi_b": 0.6058, "delta_dremi": -0.0014}, {"source": 27, "target": 31, "source_name": "RPS27", "target_name": "TPT1", "fused_div": 3.2644, "div": 7.0356, "dremi_a": 0.5698, "dremi_b": 0.4535, "delta_dremi": -0.1163}, {"source": 20, "target": 19, "source_name": "RPL22", "target_name": "RPL10", "fused_div": 3.2479, "div": 6.3045, "dremi_a": 0.5182, "dremi_b": 0.4774, "delta_dremi": -0.0409}, {"source": 20, "target": 31, "source_name": "RPL22", "target_name": "TPT1", "fused_div": 3.2468, "div": 7.0906, "dremi_a": 0.4993, "dremi_b": 0.4038, "delta_dremi": -0.0955}, {"source": 20, "target": 21, "source_name": "RPL22", "target_name": "RPL30", "fused_div": 3.2211, "div": 6.0109, "dremi_a": 0.6409, "dremi_b": 0.4935, "delta_dremi": -0.1474}, {"source": 27, "target": 18, "source_name": "RPS27", "target_name": "PFDN5", "fused_div": 3.1721, "div": 5.9418, "dremi_a": 0.6402, "dremi_b": 0.6608, "delta_dremi": 0.0206}, {"source": 20, "target": 2, "source_name": "RPL22", "target_name": "BTF3", "fused_div": 3.1571, "div": 6.2876, "dremi_a": 0.6535, "dremi_b": 0.4789, "delta_dremi": -0.1747}, {"source": 20, "target": 16, "source_name": "RPL22", "target_name": "NACA", "fused_div": 3.1479, "div": 6.2778, "dremi_a": 0.712, "dremi_b": 0.5087, "delta_dremi": -0.2033}, {"source": 27, "target": 19, "source_name": "RPS27", "target_name": "RPL10", "fused_div": 3.1197, "div": 6.1191, "dremi_a": 0.6599, "dremi_b": 0.5736, "delta_dremi": -0.0864}, {"source": 27, "target": 5, "source_name": "RPS27", "target_name": "EIF2S2", "fused_div": 3.0998, "div": 6.4111, "dremi_a": 0.4875, "dremi_b": 0.2768, "delta_dremi": -0.2107}, {"source": 20, "target": 24, "source_name": "RPL22", "target_name": "RPL7A", "fused_div": 3.0986, "div": 6.5164, "dremi_a": 0.6617, "dremi_b": 0.4963, "delta_dremi": -0.1654}, {"source": 20, "target": 26, "source_name": "RPL22", "target_name": "RPS25", "fused_div": 3.0932, "div": 6.2201, "dremi_a": 0.5957, "dremi_b": 0.4653, "delta_dremi": -0.1304}, {"source": 25, "target": 21, "source_name": "RPL9", "target_name": "RPL30", "fused_div": 3.0718, "div": 5.6375, "dremi_a": 0.6329, "dremi_b": 0.7349, "delta_dremi": 0.102}, {"source": 27, "target": 21, "source_name": "RPS27", "target_name": "RPL30", "fused_div": 3.0433, "div": 5.6531, "dremi_a": 0.7665, "dremi_b": 0.5874, "delta_dremi": -0.1791}, {"source": 20, "target": 22, "source_name": "RPL22", "target_name": "RPL31", "fused_div": 3.0343, "div": 6.4636, "dremi_a": 0.5538, "dremi_b": 0.5106, "delta_dremi": -0.0432}, {"source": 23, "target": 27, "source_name": "RPL41", "target_name": "RPS27", "fused_div": 3.0151, "div": 5.7093, "dremi_a": 0.8341, "dremi_b": 0.5688, "delta_dremi": -0.2653}, {"source": 27, "target": 24, "source_name": "RPS27", "target_name": "RPL7A", "fused_div": 3.0091, "div": 6.1104, "dremi_a": 0.7459, "dremi_b": 0.5582, "delta_dremi": -0.1878}, {"source": 27, "target": 22, "source_name": "RPS27", "target_name": "RPL31", "fused_div": 2.9773, "div": 5.9427, "dremi_a": 0.6713, "dremi_b": 0.7109, "delta_dremi": 0.0396}, {"source": 27, "target": 26, "source_name": "RPS27", "target_name": "RPS25", "fused_div": 2.9743, "div": 5.9411, "dremi_a": 0.658, "dremi_b": 0.5712, "delta_dremi": -0.0868}, {"source": 30, "target": 27, "source_name": "TOMM7", "target_name": "RPS27", "fused_div": 2.9225, "div": 5.6271, "dremi_a": 0.5808, "dremi_b": 0.6026, "delta_dremi": 0.0219}, {"source": 25, "target": 26, "source_name": "RPL9", "target_name": "RPS25", "fused_div": 2.9127, "div": 5.9387, "dremi_a": 0.5782, "dremi_b": 0.5992, "delta_dremi": 0.021}, {"source": 28, "target": 9, "source_name": "SRRM1", "target_name": "HNRNPA2B1", "fused_div": 2.9063, "div": 5.7435, "dremi_a": 0.3681, "dremi_b": 0.1865, "delta_dremi": -0.1816}, {"source": 9, "target": 13, "source_name": "HNRNPA2B1", "target_name": "ILF3", "fused_div": 2.879, "div": 5.5657, "dremi_a": 0.3774, "dremi_b": 0.2035, "delta_dremi": -0.1739}, {"source": 30, "target": 26, "source_name": "TOMM7", "target_name": "RPS25", "fused_div": 2.8282, "div": 5.9876, "dremi_a": 0.4928, "dremi_b": 0.5624, "delta_dremi": 0.0696}, {"source": 9, "target": 10, "source_name": "HNRNPA2B1", "target_name": "HNRNPR", "fused_div": 2.7865, "div": 5.9577, "dremi_a": 0.5878, "dremi_b": 0.1965, "delta_dremi": -0.3913}, {"source": 6, "target": 21, "source_name": "EPRS", "target_name": "RPL30", "fused_div": 2.774, "div": 4.9674, "dremi_a": 0.3551, "dremi_b": 0.3395, "delta_dremi": -0.0156}, {"source": 21, "target": 31, "source_name": "RPL30", "target_name": "TPT1", "fused_div": 2.7535, "div": 6.2851, "dremi_a": 0.5905, "dremi_b": 0.5583, "delta_dremi": -0.0322}, {"source": 6, "target": 26, "source_name": "EPRS", "target_name": "RPS25", "fused_div": 2.7486, "div": 5.0618, "dremi_a": 0.2975, "dremi_b": 0.2156, "delta_dremi": -0.0819}, {"source": 4, "target": 26, "source_name": "EIF1", "target_name": "RPS25", "fused_div": 2.7376, "div": 6.7966, "dremi_a": 0.5642, "dremi_b": 0.4065, "delta_dremi": -0.1577}, {"source": 21, "target": 26, "source_name": "RPL30", "target_name": "RPS25", "fused_div": 2.7288, "div": 5.6708, "dremi_a": 0.7548, "dremi_b": 0.6383, "delta_dremi": -0.1165}, {"source": 23, "target": 26, "source_name": "RPL41", "target_name": "RPS25", "fused_div": 2.7276, "div": 5.5545, "dremi_a": 0.6458, "dremi_b": 0.4596, "delta_dremi": -0.1861}, {"source": 9, "target": 29, "source_name": "HNRNPA2B1", "target_name": "SRSF2", "fused_div": 2.7016, "div": 5.2684, "dremi_a": 0.4284, "dremi_b": 0.2265, "delta_dremi": -0.2019}, {"source": 26, "target": 16, "source_name": "RPS25", "target_name": "NACA", "fused_div": 2.693, "div": 5.8522, "dremi_a": 0.5658, "dremi_b": 0.5571, "delta_dremi": -0.0087}, {"source": 25, "target": 16, "source_name": "RPL9", "target_name": "NACA", "fused_div": 2.688, "div": 5.2692, "dremi_a": 0.6225, "dremi_b": 0.6639, "delta_dremi": 0.0414}, {"source": 12, "target": 10, "source_name": "HSPA5", "target_name": "HNRNPR", "fused_div": 2.6831, "div": 5.7447, "dremi_a": 0.2603, "dremi_b": 0.2098, "delta_dremi": -0.0504}, {"source": 24, "target": 31, "source_name": "RPL7A", "target_name": "TPT1", "fused_div": 2.6676, "div": 6.8288, "dremi_a": 0.4901, "dremi_b": 0.5452, "delta_dremi": 0.0551}, {"source": 5, "target": 26, "source_name": "EIF2S2", "target_name": "RPS25", "fused_div": 2.6562, "div": 6.0747, "dremi_a": 0.4176, "dremi_b": 0.2783, "delta_dremi": -0.1393}, {"source": 19, "target": 26, "source_name": "RPL10", "target_name": "RPS25", "fused_div": 2.6453, "div": 5.6692, "dremi_a": 0.6163, "dremi_b": 0.5051, "delta_dremi": -0.1112}, {"source": 23, "target": 25, "source_name": "RPL41", "target_name": "RPL9", "fused_div": 2.6415, "div": 4.4995, "dremi_a": 0.5542, "dremi_b": 0.6768, "delta_dremi": 0.1226}, {"source": 21, "target": 16, "source_name": "RPL30", "target_name": "NACA", "fused_div": 2.6362, "div": 5.094, "dremi_a": 0.733, "dremi_b": 0.6485, "delta_dremi": -0.0845}, {"source": 21, "target": 23, "source_name": "RPL30", "target_name": "RPL41", "fused_div": 2.6004, "div": 4.8947, "dremi_a": 0.7447, "dremi_b": 0.5013, "delta_dremi": -0.2434}, {"source": 19, "target": 21, "source_name": "RPL10", "target_name": "RPL30", "fused_div": 2.592, "div": 5.0401, "dremi_a": 0.6803, "dremi_b": 0.5743, "delta_dremi": -0.1059}, {"source": 24, "target": 25, "source_name": "RPL7A", "target_name": "RPL9", "fused_div": 2.5725, "div": 5.3263, "dremi_a": 0.6534, "dremi_b": 0.8124, "delta_dremi": 0.1591}, {"source": 11, "target": 9, "source_name": "HNRNPU", "target_name": "HNRNPA2B1", "fused_div": 2.5638, "div": 6.007, "dremi_a": 0.3434, "dremi_b": 0.176, "delta_dremi": -0.1674}, {"source": 28, "target": 7, "source_name": "SRRM1", "target_name": "FUS", "fused_div": 2.5487, "div": 4.0144, "dremi_a": 0.2967, "dremi_b": 0.7029, "delta_dremi": 0.4062}, {"source": 2, "target": 26, "source_name": "BTF3", "target_name": "RPS25", "fused_div": 2.5228, "div": 5.4717, "dremi_a": 0.6937, "dremi_b": 0.5268, "delta_dremi": -0.1669}, {"source": 2, "target": 21, "source_name": "BTF3", "target_name": "RPL30", "fused_div": 2.5054, "div": 4.7577, "dremi_a": 0.788, "dremi_b": 0.599, "delta_dremi": -0.189}, {"source": 22, "target": 26, "source_name": "RPL31", "target_name": "RPS25", "fused_div": 2.4966, "div": 5.8383, "dremi_a": 0.6187, "dremi_b": 0.655, "delta_dremi": 0.0362}, {"source": 30, "target": 25, "source_name": "TOMM7", "target_name": "RPL9", "fused_div": 2.4908, "div": 4.5078, "dremi_a": 0.618, "dremi_b": 0.7733, "delta_dremi": 0.1553}, {"source": 24, "target": 26, "source_name": "RPL7A", "target_name": "RPS25", "fused_div": 2.4899, "div": 5.7747, "dremi_a": 0.6054, "dremi_b": 0.519, "delta_dremi": -0.0864}, {"source": 25, "target": 19, "source_name": "RPL9", "target_name": "RPL10", "fused_div": 2.488, "div": 4.5413, "dremi_a": 0.4831, "dremi_b": 0.6572, "delta_dremi": 0.1741}, {"source": 26, "target": 31, "source_name": "RPS25", "target_name": "TPT1", "fused_div": 2.4695, "div": 6.8221, "dremi_a": 0.5381, "dremi_b": 0.5421, "delta_dremi": 0.004}, {"source": 8, "target": 0, "source_name": "GAPDH", "target_name": "ACTG1", "fused_div": 2.4595, "div": 6.6427, "dremi_a": 0.4749, "dremi_b": 0.5346, "delta_dremi": 0.0597}, {"source": 8, "target": 6, "source_name": "GAPDH", "target_name": "EPRS", "fused_div": 2.4532, "div": 4.9709, "dremi_a": 0.2728, "dremi_b": 0.3008, "delta_dremi": 0.028}, {"source": 11, "target": 13, "source_name": "HNRNPU", "target_name": "ILF3", "fused_div": 2.4333, "div": 4.6999, "dremi_a": 0.5167, "dremi_b": 0.5435, "delta_dremi": 0.0268}, {"source": 2, "target": 25, "source_name": "BTF3", "target_name": "RPL9", "fused_div": 2.4242, "div": 4.503, "dremi_a": 0.5706, "dremi_b": 0.6289, "delta_dremi": 0.0584}, {"source": 7, "target": 9, "source_name": "FUS", "target_name": "HNRNPA2B1", "fused_div": 2.3939, "div": 4.2769, "dremi_a": 0.4818, "dremi_b": 0.2567, "delta_dremi": -0.2252}, {"source": 25, "target": 18, "source_name": "RPL9", "target_name": "PFDN5", "fused_div": 2.3893, "div": 4.1974, "dremi_a": 0.535, "dremi_b": 0.7424, "delta_dremi": 0.2074}, {"source": 7, "target": 29, "source_name": "FUS", "target_name": "SRSF2", "fused_div": 2.37, "div": 3.7903, "dremi_a": 0.4772, "dremi_b": 0.7338, "delta_dremi": 0.2566}, {"source": 28, "target": 10, "source_name": "SRRM1", "target_name": "HNRNPR", "fused_div": 2.3432, "div": 4.4304, "dremi_a": 0.3857, "dremi_b": 0.2761, "delta_dremi": -0.1096}, {"source": 3, "target": 8, "source_name": "CCND1", "target_name": "GAPDH", "fused_div": 2.3287, "div": 5.0103, "dremi_a": 0.474, "dremi_b": 0.2979, "delta_dremi": -0.1761}, {"source": 8, "target": 12, "source_name": "GAPDH", "target_name": "HSPA5", "fused_div": 2.3278, "div": 5.1266, "dremi_a": 0.1872, "dremi_b": 0.1258, "delta_dremi": -0.0615}, {"source": 22, "target": 21, "source_name": "RPL31", "target_name": "RPL30", "fused_div": 2.3258, "div": 4.9862, "dremi_a": 0.717, "dremi_b": 0.6064, "delta_dremi": -0.1106}, {"source": 7, "target": 10, "source_name": "FUS", "target_name": "HNRNPR", "fused_div": 2.3156, "div": 4.4694, "dremi_a": 0.3717, "dremi_b": 0.2796, "delta_dremi": -0.0921}, {"source": 10, "target": 13, "source_name": "HNRNPR", "target_name": "ILF3", "fused_div": 2.3039, "div": 4.1665, "dremi_a": 0.3973, "dremi_b": 0.3244, "delta_dremi": -0.0728}, {"source": 29, "target": 10, "source_name": "SRSF2", "target_name": "HNRNPR", "fused_div": 2.3037, "div": 4.3129, "dremi_a": 0.3882, "dremi_b": 0.2598, "delta_dremi": -0.1284}, {"source": 7, "target": 13, "source_name": "FUS", "target_name": "ILF3", "fused_div": 2.2977, "div": 3.5752, "dremi_a": 0.4753, "dremi_b": 0.8007, "delta_dremi": 0.3254}, {"source": 22, "target": 16, "source_name": "RPL31", "target_name": "NACA", "fused_div": 2.288, "div": 4.9543, "dremi_a": 0.4985, "dremi_b": 0.6932, "delta_dremi": 0.1947}, {"source": 22, "target": 31, "source_name": "RPL31", "target_name": "TPT1", "fused_div": 2.2845, "div": 6.7921, "dremi_a": 0.4918, "dremi_b": 0.6777, "delta_dremi": 0.1859}, {"source": 17, "target": 15, "source_name": "NDUFB4", "target_name": "MT-ND4L", "fused_div": 2.2837, "div": 4.143, "dremi_a": 0.424, "dremi_b": 0.4269, "delta_dremi": 0.0029}, {"source": 24, "target": 16, "source_name": "RPL7A", "target_name": "NACA", "fused_div": 2.279, "div": 4.9176, "dremi_a": 0.5926, "dremi_b": 0.6559, "delta_dremi": 0.0633}, {"source": 19, "target": 31, "source_name": "RPL10", "target_name": "TPT1", "fused_div": 2.2789, "div": 5.3994, "dremi_a": 0.4849, "dremi_b": 0.5449, "delta_dremi": 0.06}, {"source": 2, "target": 16, "source_name": "BTF3", "target_name": "NACA", "fused_div": 2.2688, "div": 4.5487, "dremi_a": 0.6892, "dremi_b": 0.6895, "delta_dremi": 0.0003}, {"source": 22, "target": 25, "source_name": "RPL31", "target_name": "RPL9", "fused_div": 2.2487, "div": 4.7029, "dremi_a": 0.5786, "dremi_b": 0.661, "delta_dremi": 0.0824}, {"source": 19, "target": 23, "source_name": "RPL10", "target_name": "RPL41", "fused_div": 2.239, "div": 4.1781, "dremi_a": 0.8113, "dremi_b": 0.6915, "delta_dremi": -0.1198}, {"source": 11, "target": 10, "source_name": "HNRNPU", "target_name": "HNRNPR", "fused_div": 2.2258, "div": 4.7148, "dremi_a": 0.344, "dremi_b": 0.365, "delta_dremi": 0.021}, {"source": 30, "target": 22, "source_name": "TOMM7", "target_name": "RPL31", "fused_div": 2.2125, "div": 4.6043, "dremi_a": 0.5096, "dremi_b": 0.6788, "delta_dremi": 0.1692}, {"source": 29, "target": 11, "source_name": "SRSF2", "target_name": "HNRNPU", "fused_div": 2.2052, "div": 4.1838, "dremi_a": 0.3588, "dremi_b": 0.3679, "delta_dremi": 0.0092}, {"source": 17, "target": 14, "source_name": "NDUFB4", "target_name": "MT-CYB", "fused_div": 2.2018, "div": 4.1977, "dremi_a": 0.3766, "dremi_b": 0.4052, "delta_dremi": 0.0286}, {"source": 24, "target": 21, "source_name": "RPL7A", "target_name": "RPL30", "fused_div": 2.19, "div": 4.5628, "dremi_a": 0.7433, "dremi_b": 0.6204, "delta_dremi": -0.1229}, {"source": 22, "target": 18, "source_name": "RPL31", "target_name": "PFDN5", "fused_div": 2.1784, "div": 4.3517, "dremi_a": 0.5507, "dremi_b": 0.655, "delta_dremi": 0.1042}, {"source": 7, "target": 11, "source_name": "FUS", "target_name": "HNRNPU", "fused_div": 2.1348, "div": 4.2081, "dremi_a": 0.3019, "dremi_b": 0.3284, "delta_dremi": 0.0265}, {"source": 24, "target": 23, "source_name": "RPL7A", "target_name": "RPL41", "fused_div": 2.1324, "div": 4.3682, "dremi_a": 0.7254, "dremi_b": 0.5811, "delta_dremi": -0.1443}, {"source": 24, "target": 22, "source_name": "RPL7A", "target_name": "RPL31", "fused_div": 2.1242, "div": 4.9116, "dremi_a": 0.5176, "dremi_b": 0.5732, "delta_dremi": 0.0556}, {"source": 23, "target": 22, "source_name": "RPL41", "target_name": "RPL31", "fused_div": 2.116, "div": 4.3642, "dremi_a": 0.6642, "dremi_b": 0.5637, "delta_dremi": -0.1005}, {"source": 30, "target": 1, "source_name": "TOMM7", "target_name": "ATP5G1", "fused_div": 2.1077, "div": 3.9691, "dremi_a": 0.5731, "dremi_b": 0.5354, "delta_dremi": -0.0377}, {"source": 24, "target": 19, "source_name": "RPL7A", "target_name": "RPL10", "fused_div": 2.1065, "div": 4.6108, "dremi_a": 0.6249, "dremi_b": 0.627, "delta_dremi": 0.0021}, {"source": 24, "target": 2, "source_name": "RPL7A", "target_name": "BTF3", "fused_div": 2.068, "div": 4.3611, "dremi_a": 0.6861, "dremi_b": 0.631, "delta_dremi": -0.0551}, {"source": 2, "target": 19, "source_name": "BTF3", "target_name": "RPL10", "fused_div": 2.0405, "div": 4.0179, "dremi_a": 0.6714, "dremi_b": 0.6639, "delta_dremi": -0.0075}, {"source": 6, "target": 22, "source_name": "EPRS", "target_name": "RPL31", "fused_div": 1.9984, "div": 3.8605, "dremi_a": 0.218, "dremi_b": 0.208, "delta_dremi": -0.01}, {"source": 28, "target": 11, "source_name": "SRRM1", "target_name": "HNRNPU", "fused_div": 1.9878, "div": 4.0501, "dremi_a": 0.4598, "dremi_b": 0.4145, "delta_dremi": -0.0453}, {"source": 22, "target": 19, "source_name": "RPL31", "target_name": "RPL10", "fused_div": 1.9603, "div": 4.497, "dremi_a": 0.6285, "dremi_b": 0.6137, "delta_dremi": -0.0148}, {"source": 30, "target": 18, "source_name": "TOMM7", "target_name": "PFDN5", "fused_div": 1.9422, "div": 3.4405, "dremi_a": 0.7042, "dremi_b": 0.7291, "delta_dremi": 0.0249}, {"source": 2, "target": 22, "source_name": "BTF3", "target_name": "RPL31", "fused_div": 1.8562, "div": 4.3465, "dremi_a": 0.6569, "dremi_b": 0.5887, "delta_dremi": -0.0681}, {"source": 5, "target": 4, "source_name": "EIF2S2", "target_name": "EIF1", "fused_div": 1.7553, "div": 3.6066, "dremi_a": 0.4008, "dremi_b": 0.4996, "delta_dremi": 0.0988}, {"source": 6, "target": 25, "source_name": "EPRS", "target_name": "RPL9", "fused_div": 1.7095, "div": 2.8758, "dremi_a": 0.3733, "dremi_b": 0.4683, "delta_dremi": 0.095}, {"source": 14, "target": 15, "source_name": "MT-CYB", "target_name": "MT-ND4L", "fused_div": 1.5487, "div": 2.1745, "dremi_a": 0.6441, "dremi_b": 1.1199, "delta_dremi": 0.4758}, {"source": 28, "target": 29, "source_name": "SRRM1", "target_name": "SRSF2", "fused_div": 1.4668, "div": 2.9027, "dremi_a": 0.3991, "dremi_b": 0.6079, "delta_dremi": 0.2088}, {"source": 25, "target": 31, "source_name": "RPL9", "target_name": "TPT1", "fused_div": 1.4496, "div": 2.9992, "dremi_a": 0.5818, "dremi_b": 0.7862, "delta_dremi": 0.2044}]};
+document.getElementById("title").textContent = DATA.title;
+document.getElementById("lblA").textContent = DATA.label_a;
+document.getElementById("lblB").textContent = DATA.label_b;
+
+const canvas = document.getElementById("netCanvas");
+const ctx = canvas.getContext("2d");
+const tooltip = document.getElementById("tooltip");
+
+let W = window.innerWidth, H = window.innerHeight;
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  W = window.innerWidth; H = window.innerHeight;
+  canvas.width = W * dpr; canvas.height = H * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener("resize", resize);
+resize();
+
+// Initialize node positions in a circle
+const nodes = DATA.nodes.map((n, i) => {
+  const ang = (2 * Math.PI * i) / Math.max(1, DATA.nodes.length);
+  const rad = Math.min(W, H) * 0.28;
+  return { ...n, x: W / 2 + rad * Math.cos(ang), y: H / 2 + rad * Math.sin(ang), vx: 0, vy: 0, fx: null, fy: null };
+});
+const edges = DATA.edges;
+
+const maxZ = Math.max(...nodes.map(n => Math.max(0, n.z)), 1);
+const minZ = Math.min(...nodes.map(n => n.z), 0);
+const maxLfc = Math.max(...nodes.map(n => Math.abs(n.log2fc)), 0.5);
+const maxDiv = Math.max(...edges.map(e => e.fused_div), 1);
+const maxDremi = Math.max(...edges.map(e => Math.abs(e.delta_dremi)), 0.1);
+
+const divSlider = document.getElementById("divSlider");
+divSlider.max = maxDiv.toFixed(2);
+const dremiSlider = document.getElementById("dremiSlider");
+dremiSlider.max = maxDremi.toFixed(2);
+
+let minDivTh = 0, minDremiTh = 0, searchQuery = "", nodeColorMode = "log2fc";
+divSlider.oninput = () => { minDivTh = parseFloat(divSlider.value); document.getElementById("divVal").textContent = minDivTh.toFixed(2); };
+dremiSlider.oninput = () => { minDremiTh = parseFloat(dremiSlider.value); document.getElementById("dremiVal").textContent = minDremiTh.toFixed(2); };
+document.getElementById("searchBox").oninput = e => { searchQuery = e.target.value.trim().toLowerCase(); };
+document.getElementById("nodeColorMode").onchange = e => { nodeColorMode = e.target.value; };
+
+function lerp(a, b, t) { return a + (b - a) * t; }
+function divergingColor(val, lim) {
+  const t = Math.max(-1, Math.min(1, val / lim));
+  let r, g, b;
+  if (t >= 0) {
+    r = Math.round(lerp(226, 220, t)); g = Math.round(lerp(232, 38, t)); b = Math.round(lerp(240, 38, t));
+  } else {
+    const u = -t;
+    r = Math.round(lerp(226, 37, u)); g = Math.round(lerp(232, 99, u)); b = Math.round(lerp(240, 235, u));
+  }
+  return `rgb(${r},${g},${b})`;
+}
+function nodeRadius(n) {
+  const norm = Math.max(0, n.z) / maxZ;
+  return 7 + 16 * Math.sqrt(norm);
+}
+function nodeFill(n) {
+  if (nodeColorMode === "z") {
+    const t = Math.max(0, Math.min(1, (n.z - minZ) / Math.max(maxZ - minZ, 1e-6)));
+    return `rgb(${Math.round(lerp(56, 249, t))},${Math.round(lerp(189, 115, t))},${Math.round(lerp(248, 22, t))})`;
+  }
+  return divergingColor(n.log2fc, maxLfc);
+}
+
+// Camera transform
+let cam = { x: 0, y: 0, k: 1 };
+function toWorld(sx, sy) { return { x: (sx - cam.x) / cam.k, y: (sy - cam.y) / cam.k }; }
+
+document.getElementById("btnReset").onclick = () => { cam = { x: 0, y: 0, k: 1 }; };
+document.getElementById("btnUnpin").onclick = () => { nodes.forEach(n => { n.fx = null; n.fy = null; }); };
+document.getElementById("btnPng").onclick = () => {
+  const a = document.createElement("a");
+  a.download = "pyscdns_network.png";
+  a.href = canvas.toDataURL("image/png");
+  a.click();
+};
+
+// Mouse interaction
+let dragNode = null, isPanning = false, panStart = { x: 0, y: 0 }, hoverNode = null, hoverEdge = null;
+
+function findNode(wx, wy) {
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const n = nodes[i], r = nodeRadius(n) + 3;
+    if ((wx - n.x) ** 2 + (wy - n.y) ** 2 <= r * r) return n;
+  }
+  return null;
+}
+function distToSegment(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1, dy = y2 - y1;
+  const l2 = dx * dx + dy * dy;
+  if (l2 === 0) return Math.hypot(px - x1, py - y1);
+  let t = ((px - x1) * dx + (py - y1) * dy) / l2;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+canvas.addEventListener("mousedown", e => {
+  const w = toWorld(e.clientX, e.clientY);
+  const hit = findNode(w.x, w.y);
+  if (hit) {
+    dragNode = hit;
+    hit.fx = hit.x; hit.fy = hit.y;
+  } else {
+    isPanning = true;
+    panStart = { x: e.clientX - cam.x, y: e.clientY - cam.y };
+  }
+});
+window.addEventListener("mousemove", e => {
+  const w = toWorld(e.clientX, e.clientY);
+  if (dragNode) {
+    dragNode.fx = w.x; dragNode.fy = w.y;
+    dragNode.x = w.x; dragNode.y = w.y;
+    return;
+  }
+  if (isPanning) {
+    cam.x = e.clientX - panStart.x;
+    cam.y = e.clientY - panStart.y;
+    return;
+  }
+  hoverNode = findNode(w.x, w.y);
+  hoverEdge = null;
+  if (!hoverNode) {
+    let bestD = 7 / cam.k;
+    for (const ed of edges) {
+      if (ed.fused_div < minDivTh || Math.abs(ed.delta_dremi) < minDremiTh) continue;
+      const a = nodes[ed.source], b = nodes[ed.target];
+      const d = distToSegment(w.x, w.y, a.x, a.y, b.x, b.y);
+      if (d < bestD) { bestD = d; hoverEdge = ed; }
+    }
+  }
+  if (hoverNode) {
+    tooltip.style.display = "block";
+    tooltip.style.left = (e.clientX + 14) + "px";
+    tooltip.style.top = (e.clientY + 14) + "px";
+    tooltip.innerHTML = `<b>${hoverNode.id}</b><br/>${DATA.col_zs}: <b>${hoverNode.z}</b><br/>log2FC: ${hoverNode.log2fc}<br/>Degree: ${hoverNode.degree}<br/>p_adj: ${hoverNode.padj}`;
+  } else if (hoverEdge) {
+    tooltip.style.display = "block";
+    tooltip.style.left = (e.clientX + 14) + "px";
+    tooltip.style.top = (e.clientY + 14) + "px";
+    tooltip.innerHTML = `<b>${hoverEdge.source_name} — ${hoverEdge.target_name}</b><br/>Fused Div: <b>${hoverEdge.fused_div}</b> (Div: ${hoverEdge.div})<br/>ΔDREMI: <b>${hoverEdge.delta_dremi >= 0 ? "+" : ""}${hoverEdge.delta_dremi}</b><br/>${DATA.label_a}: ${hoverEdge.dremi_a} → ${DATA.label_b}: ${hoverEdge.dremi_b}`;
+  } else {
+    tooltip.style.display = "none";
+  }
+});
+window.addEventListener("mouseup", () => { dragNode = null; isPanning = false; });
+canvas.addEventListener("dblclick", e => {
+  const w = toWorld(e.clientX, e.clientY);
+  const hit = findNode(w.x, w.y);
+  if (hit) { hit.fx = null; hit.fy = null; }
+});
+canvas.addEventListener("wheel", e => {
+  e.preventDefault();
+  const factor = e.deltaY < 0 ? 1.12 : 0.89;
+  const mx = e.clientX, my = e.clientY;
+  cam.x = mx - (mx - cam.x) * factor;
+  cam.y = my - (my - cam.y) * factor;
+  cam.k = Math.max(0.2, Math.min(5.0, cam.k * factor));
+}, { passive: false });
+
+// Force-directed physics step
+function stepPhysics() {
+  const n = nodes.length;
+  const repulsion = 3600;
+  for (let i = 0; i < n; i++) {
+    const a = nodes[i];
+    // Weak center gravity
+    a.vx += (W / 2 - a.x) * 0.0015;
+    a.vy += (H / 2 - a.y) * 0.0015;
+    for (let j = i + 1; j < n; j++) {
+      const b = nodes[j];
+      let dx = a.x - b.x, dy = a.y - b.y;
+      let d2 = dx * dx + dy * dy + 25;
+      let f = repulsion / d2;
+      let d = Math.sqrt(d2);
+      let fx = (dx / d) * f, fy = (dy / d) * f;
+      a.vx += fx; a.vy += fy;
+      b.vx -= fx; b.vy -= fy;
+    }
+  }
+  for (const ed of edges) {
+    if (ed.fused_div < minDivTh || Math.abs(ed.delta_dremi) < minDremiTh) continue;
+    const a = nodes[ed.source], b = nodes[ed.target];
+    let dx = b.x - a.x, dy = b.y - a.y;
+    let d = Math.hypot(dx, dy) || 1;
+    let targetLen = 115 - 35 * (ed.fused_div / maxDiv);
+    let f = (d - targetLen) * 0.012;
+    let fx = (dx / d) * f, fy = (dy / d) * f;
+    a.vx += fx; a.vy += fy;
+    b.vx -= fx; b.vy -= fy;
+  }
+  for (const nd of nodes) {
+    if (nd.fx !== null) { nd.x = nd.fx; nd.y = nd.fy; nd.vx = 0; nd.vy = 0; continue; }
+    nd.vx *= 0.86; nd.vy *= 0.86;
+    nd.x += Math.max(-18, Math.min(18, nd.vx));
+    nd.y += Math.max(-18, Math.min(18, nd.vy));
+  }
+}
+
+function draw() {
+  stepPhysics();
+  ctx.save();
+  ctx.fillStyle = "#0f172a";
+  ctx.fillRect(0, 0, W, H);
+  ctx.translate(cam.x, cam.y);
+  ctx.scale(cam.k, cam.k);
+
+  // Draw edges
+  for (const ed of edges) {
+    if (ed.fused_div < minDivTh || Math.abs(ed.delta_dremi) < minDremiTh) continue;
+    const a = nodes[ed.source], b = nodes[ed.target];
+    const isHi = hoverEdge === ed || (hoverNode && (a === hoverNode || b === hoverNode));
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.strokeStyle = divergingColor(ed.delta_dremi, maxDremi);
+    ctx.globalAlpha = hoverNode ? (isHi ? 0.95 : 0.14) : (isHi ? 0.95 : 0.58);
+    ctx.lineWidth = (0.8 + 5.5 * (ed.fused_div / maxDiv)) * (isHi ? 1.35 : 1.0);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1.0;
+
+  // Draw nodes
+  for (const nd of nodes) {
+    const r = nodeRadius(nd);
+    const matchSearch = searchQuery && nd.id.toLowerCase().includes(searchQuery);
+    const isHi = nd === hoverNode || matchSearch;
+    ctx.beginPath();
+    ctx.arc(nd.x, nd.y, r, 0, Math.PI * 2);
+    ctx.fillStyle = nodeFill(nd);
+    ctx.fill();
+    ctx.lineWidth = isHi ? 3.0 : (nd.fx !== null ? 2.2 : 1.2);
+    ctx.strokeStyle = matchSearch ? "#facc15" : (nd.fx !== null ? "#38bdf8" : "#f8fafc");
+    ctx.stroke();
+
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = (isHi ? "bold 12px " : "10.5px ") + "-apple-system, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(nd.id, nd.x, nd.y - r - 4);
+  }
+  ctx.restore();
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

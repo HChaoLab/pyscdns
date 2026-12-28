@@ -201,6 +201,27 @@ sd.plot_gene_ego_rewiring(obj, gene="RPL22", top_k=15, save_path="ego_RPL22.png"
 sd.plot_sc_zscore_heatmap(obj, top_genes=20, save_path="sczscore_heatmap.png")
 ```
 
+### Visualization Showcase (Real `PANC1GEM24H` Dataset: `CTRL` vs `GEM24H`)
+
+- **Interactive Draggable Network**: Download and open [docs/scdns_interactive_network.html](docs/scdns_interactive_network.html) in any browser to drag/pin nodes, zoom/pan, search genes, filter edges live by fused divergence & `|ΔDREMI|`, and export PNG.
+
+| Expression vs Network Perturbation (`plot_diff_fc_zscore`) | Edge Rewiring Quadrant (`plot_rewiring_quadrant`) |
+|---|---|
+| ![FC vs Zscore](docs/figures/demo_fc_vs_zscore.png) | ![Rewiring Quadrant](docs/figures/demo_rewiring_quadrant.png) |
+
+**2D Joint & Conditional Density Comparison (`plot_density_compare`)**:
+![Density Compare](docs/figures/demo_density_compare.png)
+
+**Single-Gene Partner Rewiring Decomposition (`plot_gene_ego_rewiring`)**:
+![Gene Ego Rewiring](docs/figures/demo_gene_ego_rewiring.png)
+
+**Single-Gene (`plot_sc_zscore_embedding`) & Gene-Set (`plot_geneset_sc_score`) Single-Cell Scores**:
+![Single-Gene scZscore](docs/figures/demo_sc_single_gene.png)
+![Gene-Set scZscore](docs/figures/demo_sc_geneset.png)
+
+**Single-Cell Perturbation Heatmap (`plot_sc_zscore_heatmap`)**:
+![scZscore Heatmap](docs/figures/demo_sczscore_heatmap.png)
+
 ---
 
 ## Choosing `device="cpu"` vs `device="cuda"`
