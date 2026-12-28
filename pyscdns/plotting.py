@@ -213,7 +213,7 @@ def _loess_1d(x: np.ndarray, y: np.ndarray, x_eval: np.ndarray, span: float = 0.
     return y_out
 
 
-def _fit_conditional_curves(x: np.ndarray, y: np.ndarray, r2_threshold: float = 0.85) -> Dict[str, Any]:
+def _fit_conditional_curves(x: np.ndarray, y: np.ndarray, r2_threshold: float = 0.92) -> Dict[str, Any]:
     """Fit DREMI/DREVI response curves and select the simplest model reaching `r2_threshold`.
 
     Complexity order (parsimony-first): Linear -> Sigmoid -> Double Sigmoid -> LOESS.
@@ -355,7 +355,7 @@ def plot_density_compare(
     cmap: str = "magma",
     fit_curve: bool = True,
     curve_models: str = "all",
-    r2_threshold: float = 0.85,
+    r2_threshold: float = 0.92,
     show_delta: bool = True,
     figsize: Optional[Tuple[float, float]] = None,
     save_path: Optional[Union[str, Path]] = None,
@@ -621,7 +621,7 @@ def plot_density_compare_multi(
     cmap: str = "magma",
     fit_curve: bool = True,
     curve_models: str = "best",
-    r2_threshold: float = 0.85,
+    r2_threshold: float = 0.92,
     show_delta: bool = True,
     figsize: Optional[Tuple[float, float]] = None,
     save_path: Optional[Union[str, Path]] = None,
