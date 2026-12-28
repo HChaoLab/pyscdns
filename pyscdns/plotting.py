@@ -570,6 +570,259 @@ def plot_density_compare(
 
 
 # =============================================================================
+# 2b. Multi-Edge DREVI Comparison for One Target Gene (Top-K Rewired Partners)
+# =============================================================================
+def plot_density_compare_multi(
+    scdns_obj,
+    gene: str,
+    top_k: int = 5,
+    partners: Optional[Sequence[str]] = None,
+    sort_by: str = "fused_div",
+    cmap: str = "magma",
+    fit_curve: bool = True,
+    curve_models: str = "best",
+    show_delta: bool = True,
+    figsize: Optional[Tuple[float, float]] = None,
+    save_path: Optional[Union[str, Path]] = None,
+):
+    """Compare DREVI conditional densities & DREMI curve shifts across Top-K rewired edges of one gene.
+
+    Always places the target `gene` on the x-axis (0–20) and each interacting partner on the y-axis (0–20)
+    so conditional response shifts (`Partner | gene`) can be compared directly across columns.
+
+    Parameters
+    ----------
+    gene : str
+        Target gene symbol.
+    top_k : int, default 5
+        Number of top rewired partner edges to display (ignored if `partners` is explicitly provided).
+    partners : sequence of str, optional
+        Explicit partner gene symbols to plot with `gene`.
+    sort_by : {'fused_div', 'div', 'delta_dremi'}, default 'fused_div'
+        Ranking metric used to pick the top-K most changed edges.
+    curve_models : {'best', 'all'}, default 'best'
+        'best' overlays the highest-R^2 DREMI model (cleanest for multi-column grids);
+        'all' overlays Linear, Sigmoid, Double Sigmoid, and LOESS curves.
+    show_delta : bool, default True
+        Add a 3rd row showing ΔDREVI (Condition B − Condition A) with both conditions' best curves overlaid.
+    """
+    plt, _ = _require_matplotlib()
+    net = scdns_obj.network.reset_index(drop=True)
+    src = net.iloc[:, 0].astype(str)
+    tgt = net.iloc[:, 1].astype(str)
+    mask = (src == gene) | (tgt == gene)
+    hits = np.where(mask.to_numpy())[0]
+    if len(hits) == 0:
+        raise ValueError(f"Gene '{gene}' not found in scdns_obj.network.")
+
+    lbl_a, lbl_b = scdns_obj.uni_case[0], scdns_obj.uni_case[1]
+    fused_all = _get_fused_edge_divergence(net)
+    d1a = net[f"DREMI_1_{lbl_a}"].to_numpy(dtype=np.float64)
+    d2a = net[f"DREMI_2_{lbl_a}"].to_numpy(dtype=np.float64)
+    d1b = net[f"DREMI_1_{lbl_b}"].to_numpy(dtype=np.float64)
+    d2b = net[f"DREMI_2_{lbl_b}"].to_numpy(dtype=np.float64)
+
+    records = []
+    for idx in hits:
+        gene_is_src = src.iloc[idx] == gene
+        partner = tgt.iloc[idx] if gene_is_src else src.iloc[idx]
+        # Conditional DREMI(Partner | gene): DREMI_1 if gene is src, DREMI_2 if gene is tgt
+        dr_a = float(d1a[idx] if gene_is_src else d2a[idx])
+        dr_b = float(d1b[idx] if gene_is_src else d2b[idx])
+        records.append({
+            "edge_idx": int(idx),
+            "partner": str(partner),
+            "gene_is_src": bool(gene_is_src),
+            "fused_div": float(fused_all[idx]),
+            "div": float(net.loc[idx, "Div"]),
+            "dremi_a": dr_a,
+            "dremi_b": dr_b,
+            "delta_dremi": dr_b - dr_a,
+            "abs_delta_dremi": abs(dr_b - dr_a),
+        })
+    rec_df = pd.DataFrame(records)
+
+    if partners is not None:
+        p_order = [str(p) for p in partners]
+        rec_df = rec_df[rec_df["partner"].isin(p_order)].copy()
+        rec_df["_ord"] = rec_df["partner"].map({p: i for i, p in enumerate(p_order)})
+        rec_df = rec_df.sort_values("_ord").reset_index(drop=True)
+    else:
+        key_col = "abs_delta_dremi" if sort_by == "delta_dremi" else ("div" if sort_by == "div" else "fused_div")
+        rec_df = rec_df.sort_values(key_col, ascending=False).head(int(top_k)).reset_index(drop=True)
+
+    n_cols = len(rec_df)
+    if n_cols == 0:
+        raise ValueError(f"No matching partner edges found for gene '{gene}'.")
+
+    nx = int(round(np.sqrt(scdns_obj.jdensity_a.shape[1])))
+    ticks = [0, 5, 10, 15, 20] if nx == 20 else np.linspace(0, nx, 5)
+    n_rows = 3 if show_delta else 2
+    if figsize is None:
+        figsize = (3.45 * n_cols + 1.1, 9.6 if show_delta else 6.6)
+
+    curve_styles = {
+        "Linear": {"color": "#38BDF8", "ls": "--", "lw": 1.4},
+        "Sigmoid": {"color": "#22C55E", "ls": "-", "lw": 1.9},
+        "Double Sigmoid": {"color": "#FACC15", "ls": "-.", "lw": 1.7},
+        "LOESS": {"color": "#FFFFFF", "ls": ":", "lw": 1.8},
+    }
+    row_labels = [lbl_a, lbl_b]
+    row_colors = ["#0284C7", "#EA580C"]
+
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=figsize, dpi=150, squeeze=False)
+    fig.suptitle(
+        f"Multi-Edge DREVI Rewiring for {gene} (Top-{n_cols} Changed Interactions: {lbl_a} vs {lbl_b})",
+        fontsize=13.2, fontweight="bold", y=0.985,
+    )
+
+    for c_idx, row in rec_df.iterrows():
+        e_idx = int(row["edge_idx"])
+        partner = str(row["partner"])
+        gene_is_src = bool(row["gene_is_src"])
+
+        _, c1_a, c2_a = compute_conditional_density(scdns_obj.jdensity_a[e_idx : e_idx + 1], nx=nx)
+        _, c1_b, c2_b = compute_conditional_density(scdns_obj.jdensity_b[e_idx : e_idx + 1], nx=nx)
+
+        # Orient matrix so x-axis = target `gene` and y-axis = `partner` (DREVI: Partner | gene)
+        if gene_is_src:
+            mat_a = c1_a[0].reshape(nx, nx)
+            mat_b = c1_b[0].reshape(nx, nx)
+        else:
+            mat_a = c2_a[0].reshape(nx, nx).T
+            mat_b = c2_b[0].reshape(nx, nx).T
+
+        vmax = max(float(mat_a.max()), float(mat_b.max()), 1e-9)
+        col_best: Dict[int, Dict[str, Any]] = {}
+
+        for r_idx, (mat, dr_val) in enumerate([(mat_a, row["dremi_a"]), (mat_b, row["dremi_b"])]):
+            ax = axes[r_idx, c_idx]
+            im = ax.imshow(
+                mat, origin="lower", aspect="equal", cmap=cmap,
+                interpolation="bilinear", extent=[0, nx, 0, nx], vmin=0.0, vmax=vmax,
+            )
+            ax.set_xlim(0, nx)
+            ax.set_ylim(0, nx)
+            ax.set_xticks(ticks)
+            ax.set_yticks(ticks)
+            ax.set_xlabel(f"{gene} bin", fontsize=8.8)
+            ax.set_ylabel(f"{partner} bin", fontsize=8.8)
+
+            if r_idx == 0:
+                ax.set_title(
+                    f"{gene} → {partner}\nDiv={row['div']:.2f} | ΔDREMI={row['delta_dremi']:+.2f}",
+                    fontsize=9.8, fontweight="bold", pad=6,
+                )
+
+            for sp in ax.spines.values():
+                sp.set_edgecolor(row_colors[r_idx])
+                sp.set_linewidth(1.9)
+
+            if c_idx == 0:
+                ax.text(
+                    -0.38, 0.5, row_labels[r_idx],
+                    transform=ax.transAxes, rotation=90, va="center", ha="center",
+                    fontsize=10.8, fontweight="bold", color="white",
+                    bbox=dict(boxstyle="round,pad=0.32", facecolor=row_colors[r_idx], edgecolor="none"),
+                )
+
+            # DREMI badge on bottom-right
+            ax.text(
+                0.96, 0.05, f"DREMI={dr_val:.3f}",
+                transform=ax.transAxes, ha="right", va="bottom",
+                fontsize=7.8, fontweight="bold", color="white",
+                bbox=dict(boxstyle="round,pad=0.22", facecolor=(0.06, 0.09, 0.16, 0.72), edgecolor="none"),
+            )
+
+            if fit_curve:
+                px, py = _extract_drevi_peaks(mat, axis=0)
+                if len(px) >= 4:
+                    fit_res = _fit_conditional_curves(px, py)
+                    models = fit_res["models"]
+                    best = fit_res["best_model"]
+                    if best is not None:
+                        col_best[r_idx] = {"name": best, **models[best]}
+                    ax.scatter(px, py, s=11, color="#FFFFFF", edgecolors="#0F172A", lw=0.45, alpha=0.85, zorder=4)
+                    to_draw = list(models.keys()) if curve_models == "all" else ([best] if best else [])
+                    for m_name in to_draw:
+                        m_info = models[m_name]
+                        st = curve_styles.get(m_name, {"color": "#22C55E", "ls": "-", "lw": 1.8})
+                        xd = np.clip(m_info["x_dense"], 0.0, float(nx))
+                        yd = np.clip(m_info["y_dense"], 0.0, float(nx))
+                        lbl_txt = f"{m_name} ($R^2$={m_info['r2']:.2f})"
+                        ax.plot(xd, yd, color=st["color"], linestyle=st["ls"], linewidth=st["lw"], label=lbl_txt, zorder=5)
+                    if to_draw:
+                        ax.legend(
+                            loc="upper left", fontsize=6.4, frameon=True,
+                            facecolor=(0.06, 0.09, 0.16, 0.72), edgecolor="none", labelcolor="white",
+                        )
+
+        # Row 3: ΔDREVI + Both Conditions' Best Curves Overlaid
+        if show_delta:
+            ax = axes[2, c_idx]
+            dmat = mat_b - mat_a
+            lim = max(float(np.max(np.abs(dmat))), 1e-9)
+            ax.imshow(
+                dmat, origin="lower", aspect="equal", cmap="RdBu_r",
+                interpolation="bilinear", extent=[0, nx, 0, nx], vmin=-lim, vmax=lim,
+            )
+            ax.set_xlim(0, nx)
+            ax.set_ylim(0, nx)
+            ax.set_xticks(ticks)
+            ax.set_yticks(ticks)
+            ax.set_xlabel(f"{gene} bin", fontsize=8.8)
+            ax.set_ylabel(f"{partner} bin", fontsize=8.8)
+            for sp in ax.spines.values():
+                sp.set_edgecolor("#475569")
+                sp.set_linewidth(1.7)
+
+            if c_idx == 0:
+                ax.text(
+                    -0.38, 0.5, f"Δ ({lbl_b} − {lbl_a})",
+                    transform=ax.transAxes, rotation=90, va="center", ha="center",
+                    fontsize=10.0, fontweight="bold", color="white",
+                    bbox=dict(boxstyle="round,pad=0.32", facecolor="#334155", edgecolor="none"),
+                )
+
+            ca = col_best.get(0)
+            cb_curve = col_best.get(1)
+            if fit_curve:
+                if ca is not None:
+                    ax.plot(
+                        np.clip(ca["x_dense"], 0.0, float(nx)), np.clip(ca["y_dense"], 0.0, float(nx)),
+                        color="#0284C7", lw=2.2, label=f"{lbl_a}", zorder=5,
+                    )
+                if cb_curve is not None:
+                    ax.plot(
+                        np.clip(cb_curve["x_dense"], 0.0, float(nx)), np.clip(cb_curve["y_dense"], 0.0, float(nx)),
+                        color="#EA580C", lw=2.2, label=f"{lbl_b}", zorder=5,
+                    )
+                if ca is not None and cb_curve is not None:
+                    x_lo = max(float(ca["x_dense"].min()), float(cb_curve["x_dense"].min()))
+                    x_hi = min(float(ca["x_dense"].max()), float(cb_curve["x_dense"].max()))
+                    if x_hi > x_lo:
+                        xg = np.linspace(x_lo, x_hi, 80)
+                        ya_i = np.clip(np.interp(xg, ca["x_dense"], ca["y_dense"]), 0.0, float(nx))
+                        yb_i = np.clip(np.interp(xg, cb_curve["x_dense"], cb_curve["y_dense"]), 0.0, float(nx))
+                        ax.fill_between(xg, ya_i, yb_i, color="#F59E0B", alpha=0.24, zorder=4)
+                if ca is not None or cb_curve is not None:
+                    ax.legend(loc="upper left", fontsize=7.0, frameon=True, facecolor="white", framealpha=0.88)
+
+            ax.text(
+                0.96, 0.05, f"Δ={row['delta_dremi']:+.3f}",
+                transform=ax.transAxes, ha="right", va="bottom",
+                fontsize=7.8, fontweight="bold",
+                color="#B91C1C" if row["delta_dremi"] >= 0 else "#1D4ED8",
+                bbox=dict(boxstyle="round,pad=0.22", facecolor="white", edgecolor="#CBD5E1", alpha=0.9),
+            )
+
+    plt.tight_layout(rect=[0.04, 0, 1, 0.94])
+    if save_path is not None:
+        fig.savefig(save_path, dpi=220, bbox_inches="tight")
+    return fig, axes
+
+
+# =============================================================================
 # 3. Single-Gene Single-Cell scZscore Embedding Plot
 # =============================================================================
 def plot_sc_zscore_embedding(

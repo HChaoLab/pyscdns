@@ -31,6 +31,7 @@ from .pipeline import run_scdns_pipeline
 from .plotting import (
     compute_geneset_sc_score,
     plot_density_compare,
+    plot_density_compare_multi,
     plot_diff_fc_zscore,
     plot_gene_ego_rewiring,
     plot_geneset_sc_score,
@@ -92,6 +93,7 @@ __all__ = [
     "compute_geneset_sc_score",
     "plot_diff_fc_zscore",
     "plot_density_compare",
+    "plot_density_compare_multi",
     "plot_sc_zscore_embedding",
     "plot_geneset_sc_score",
     "plot_interactive_network",

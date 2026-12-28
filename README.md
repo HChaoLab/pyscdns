@@ -179,6 +179,9 @@ sd.plot_diff_fc_zscore(obj, fc_th=0.25, zs_th=3.0, top_n=12, save_path="fc_vs_zs
 #    3x3 layout: Condition A, Condition B (shared color scale + DREMI curve fits), and Δ(B - A) with overlaid curves
 sd.plot_density_compare(obj, gene1="RPL22", fit_curve=True, curve_models="all", show_delta=True, save_path="density_RPL22.png")
 
+# 2b. Multi-edge DREVI comparison for one target gene (default Top-5 most changed edges)
+sd.plot_density_compare_multi(obj, gene="RPL22", top_k=5, curve_models="best", show_delta=True, save_path="density_multi_RPL22.png")
+
 # 3. Single-gene scZscore projected onto UMAP + condition violin plot
 sd.plot_sc_zscore_embedding(obj, gene="RPL22", embedding=adata, obsm_key="X_umap", save_path="sc_RPL22.png")
 
@@ -227,6 +230,9 @@ sd.plot_sc_zscore_heatmap(obj, top_genes=20, save_path="sczscore_heatmap.png")
 
 **2D Joint & Conditional Density Comparison (`plot_density_compare`)**:
 ![Density Compare](docs/figures/demo_density_compare.png)
+
+**Multi-Edge DREVI Rewiring for One Gene (`plot_density_compare_multi`, Top-5 Partners)**:
+![Multi-Edge DREVI Compare](docs/figures/demo_density_compare_multi.png)
 
 **Single-Gene Partner Rewiring Decomposition (`plot_gene_ego_rewiring`)**:
 ![Gene Ego Rewiring](docs/figures/demo_gene_ego_rewiring.png)

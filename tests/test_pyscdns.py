@@ -163,6 +163,7 @@ def test_plotting_suite():
         tmp_p = Path(tmp)
         f1, _ = sd.plot_diff_fc_zscore(obj, save_path=tmp_p / "fc_z.png"); plt.close(f1)
         f2, _ = sd.plot_density_compare(obj, top_g, save_path=tmp_p / "dens.png"); plt.close(f2)
+        f2m, _ = sd.plot_density_compare_multi(obj, top_g, top_k=5, save_path=tmp_p / "dens_multi.png"); plt.close(f2m)
         f3, _ = sd.plot_sc_zscore_embedding(obj, top_g, fake_umap, save_path=tmp_p / "sc_g.png"); plt.close(f3)
         f4, _, gs = sd.plot_geneset_sc_score(obj, top_set, fake_umap, set_name="TopSet", save_path=tmp_p / "sc_set.png"); plt.close(f4)
         assert len(gs) == len(cells)
