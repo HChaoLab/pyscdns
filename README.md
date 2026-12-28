@@ -5,7 +5,6 @@
 > Note: `pyscdns` is distinct from `scDNSpy` (the multi-sample CBAM-CNN / GATv2 deep-learning extension). `pyscdns` focuses on accelerating the core two-condition `scDNS` workflow.
 
 ## Key Enhancements (Aligned with R `scDNS` v0.2.1)
-- **N-Normalized 2D kNN Density**: Uses exact probability density $p(x) = \frac{k}{N \pi r_k(x)^2}$ (dividing by per-condition cell count $N$) with matching $N$-scaled noise-removal thresholds, removing cell-count imbalance bias between conditions.
 - **Unified Random Seed Control (`seed`)**: Deterministic `SeedSequence`-based RNG streams across Step 1 jitter, Step 2 NEA null models (`randNet`, `shuffleLabel`, `RandDistrubution`), and Step 3 ranking/Stouffer combination.
 - **Dual Compute Backends (`device="cpu" | "cuda" | "auto"`)**:
   - **CPU (default)**: Parallel Numba JIT flat-array 2D KD-Tree + fused coarse-graining and Numba single-cell contribution accumulation.
