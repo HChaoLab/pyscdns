@@ -167,6 +167,42 @@ After running the pipeline, results are stored directly on `obj`:
 
 ---
 
+## Visualization Suite (`pyscdns.plotting`)
+
+`pyscdns` includes both publication-ready static figures (`matplotlib`) and a **zero-dependency draggable interactive HTML network**:
+
+```python
+# 1. Expression change (log2FC) vs network perturbation (combined_z)
+sd.plot_diff_fc_zscore(obj, fc_th=0.25, zs_th=3.0, top_n=12, save_path="fc_vs_zscore.png")
+
+# 2. 2D joint (DS) & conditional (cDS_1, cDS_2 / DREVI) density comparison across conditions
+sd.plot_density_compare(obj, gene1="RPL22", save_path="density_RPL22.png")
+
+# 3. Single-gene scZscore projected onto UMAP + condition violin plot
+sd.plot_sc_zscore_embedding(obj, gene="RPL22", embedding=adata, obsm_key="X_umap", save_path="sc_RPL22.png")
+
+# 4. Gene-set single-cell network perturbation score (embedding + group violin)
+sd.plot_geneset_sc_score(
+    obj, genes=["RPL22", "RPS27", "RPS25", "RPL41"], embedding=adata,
+    set_name="Ribosome Module", agg="mean_abs", save_path="geneset_score.png"
+)
+
+# 5. Draggable interactive force-directed HTML network (offline, open in any browser)
+#    Edge width = fused divergence | Edge color = ΔDREMI (Red=gain, Blue=loss) | Node size = gene Z-score
+sd.plot_interactive_network(obj, output_html="scdns_network.html", top_genes=40, top_edges=250)
+
+# 6. Edge-level DREMI(A) vs DREMI(B) gain/loss/rewired quadrant plot
+sd.plot_rewiring_quadrant(obj, top_label=10, save_path="rewiring_quadrant.png")
+
+# 7. Single-gene partner decomposition (fused divergence lollipop + DREMI shift dumbbell)
+sd.plot_gene_ego_rewiring(obj, gene="RPL22", top_k=15, save_path="ego_RPL22.png")
+
+# 8. Top perturbed genes x cells scZscore heatmap grouped by condition or subtype
+sd.plot_sc_zscore_heatmap(obj, top_genes=20, save_path="sczscore_heatmap.png")
+```
+
+---
+
 ## Choosing `device="cpu"` vs `device="cuda"`
 
 - **`device="cpu"` (default)**: Uses a multi-core Numba 2D KD-Tree ($O(N \log N)$). For typical single-cell conditions (hundreds to a few thousand cells per group) on multi-core CPUs, CPU is fast and often beats GPU due to KD-Tree pruning and zero host–device transfer overhead.

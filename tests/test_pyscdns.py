@@ -141,9 +141,45 @@ def test_magic_impute_by_group_and_reproducibility():
     print("[PASS] test_magic_impute_by_group_and_reproducibility")
 
 
+def test_plotting_suite():
+    import tempfile
+    from pathlib import Path
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    counts, data, genes, cells, groups, net = _make_synthetic_dataset(n_genes=80, n_cells_a=120, n_cells_b=140)
+    obj = sd.create_scdns_object(
+        counts=counts, data=data, gene_names=genes, cell_names=cells,
+        network=net, group_label=groups, n_drop_gene=80, device="cpu", seed=42, verbose=False,
+    )
+    obj = sd.run_scdns_pipeline(obj, rep_time=2, filter_dremi=True, dremi_rm_p=0.1, top_gene=15)
+    rng = np.random.default_rng(42)
+    fake_umap = rng.normal(size=(len(cells), 2))
+    top_g = str(obj.zscore.sort_values("combined_z", ascending=False)["Gene"].iloc[0])
+    top_set = obj.zscore.sort_values("combined_z", ascending=False)["Gene"].astype(str).head(8).tolist()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_p = Path(tmp)
+        f1, _ = sd.plot_diff_fc_zscore(obj, save_path=tmp_p / "fc_z.png"); plt.close(f1)
+        f2, _ = sd.plot_density_compare(obj, top_g, save_path=tmp_p / "dens.png"); plt.close(f2)
+        f3, _ = sd.plot_sc_zscore_embedding(obj, top_g, fake_umap, save_path=tmp_p / "sc_g.png"); plt.close(f3)
+        f4, _, gs = sd.plot_geneset_sc_score(obj, top_set, fake_umap, set_name="TopSet", save_path=tmp_p / "sc_set.png"); plt.close(f4)
+        assert len(gs) == len(cells)
+        html_p = sd.plot_interactive_network(obj, output_html=tmp_p / "net.html", top_genes=25, top_edges=80)
+        assert html_p.exists() and html_p.stat().st_size > 2000
+        f5, _ = sd.plot_rewiring_quadrant(obj, save_path=tmp_p / "quad.png"); plt.close(f5)
+        f6, _ = sd.plot_gene_ego_rewiring(obj, top_g, save_path=tmp_p / "ego.png"); plt.close(f6)
+        f7, _ = sd.plot_sc_zscore_heatmap(obj, top_genes=10, save_path=tmp_p / "hm.png"); plt.close(f7)
+        for fn in ["fc_z.png", "dens.png", "sc_g.png", "sc_set.png", "quad.png", "ego.png", "hm.png"]:
+            assert (tmp_p / fn).exists()
+    print("[PASS] test_plotting_suite (all 8 static + interactive plots)")
+
+
 if __name__ == "__main__":
     test_bionet_loads()
     test_magic_impute_by_group_and_reproducibility()
     test_end_to_end_and_reproducibility()
+    test_plotting_suite()
     test_cpu_vs_gpu_parity()
     print("ALL TESTS PASSED!")

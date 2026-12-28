@@ -28,6 +28,17 @@ from .nea import (
 )
 from .object import ScDNSObject, anndata_to_scdns, create_scdns_object
 from .pipeline import run_scdns_pipeline
+from .plotting import (
+    compute_geneset_sc_score,
+    plot_density_compare,
+    plot_diff_fc_zscore,
+    plot_gene_ego_rewiring,
+    plot_geneset_sc_score,
+    plot_interactive_network,
+    plot_rewiring_quadrant,
+    plot_sc_zscore_embedding,
+    plot_sc_zscore_heatmap,
+)
 from .preprocess import (
     cal_gene_inf_amount,
     detect_duplicate_edges,
@@ -77,4 +88,13 @@ __all__ = [
     "sc_contribution_v5",
     "scdns_4_sc_contribution",
     "run_scdns_pipeline",
+    "compute_geneset_sc_score",
+    "plot_diff_fc_zscore",
+    "plot_density_compare",
+    "plot_sc_zscore_embedding",
+    "plot_geneset_sc_score",
+    "plot_interactive_network",
+    "plot_rewiring_quadrant",
+    "plot_gene_ego_rewiring",
+    "plot_sc_zscore_heatmap",
 ]
