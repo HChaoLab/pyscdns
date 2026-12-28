@@ -213,14 +213,20 @@ def _loess_1d(x: np.ndarray, y: np.ndarray, x_eval: np.ndarray, span: float = 0.
     return y_out
 
 
-def _fit_conditional_curves(x: np.ndarray, y: np.ndarray) -> Dict[str, Any]:
-    """Fit DREMI/DREVI conditional response models: Linear, Sigmoid, Double Sigmoid, and LOESS."""
+def _fit_conditional_curves(x: np.ndarray, y: np.ndarray, r2_threshold: float = 0.85) -> Dict[str, Any]:
+    """Fit DREMI/DREVI response curves and select the simplest model reaching `r2_threshold`.
+
+    Complexity order (parsimony-first): Linear -> Sigmoid -> Double Sigmoid -> LOESS.
+    If no model reaches `r2_threshold`, falls back to the model with the highest R^2.
+    """
     x = np.asarray(x, dtype=np.float64)
     y = np.asarray(y, dtype=np.float64)
     if len(x) < 4:
         return {"models": {}, "best_model": None}
 
-    x_dense = np.linspace(float(x.min()), float(x.max()), 120)
+    x_min, x_max = float(x.min()), float(x.max())
+    y_min, y_max = float(y.min()), float(y.max())
+    x_dense = np.linspace(x_min, x_max, 120)
     ss_tot = float(np.sum((y - np.mean(y)) ** 2))
 
     def _r2(y_pred: np.ndarray) -> float:
@@ -230,7 +236,7 @@ def _fit_conditional_curves(x: np.ndarray, y: np.ndarray) -> Dict[str, Any]:
 
     models: Dict[str, Dict[str, Any]] = {}
 
-    # 1. Linear fit
+    # 1. Linear fit (2 params)
     try:
         coef = np.polyfit(x, y, 1)
         y_hat = np.polyval(coef, x)
@@ -242,18 +248,23 @@ def _fit_conditional_curves(x: np.ndarray, y: np.ndarray) -> Dict[str, Any]:
     except Exception:
         pass
 
-    # 2. Sigmoid (logistic / Hill-like) fit
-    y_span = float(np.max(y) - np.min(y))
+    # 2. Sigmoid fit (4 params, bounded slope to prevent step-function overfitting)
+    y_span = y_max - y_min
     x_mid = float(np.median(x))
-    slope_sign = 1.0 if (np.corrcoef(x, y)[0, 1] >= 0) else -1.0
+    corr_xy = float(np.corrcoef(x, y)[0, 1]) if np.std(x) > 1e-9 and np.std(y) > 1e-9 else 1.0
+    slope_sign = 1.0 if corr_xy >= 0 else -1.0
     if y_span > 1e-8:
         def _sig(xx, A, k, x0, B):
             z = np.clip(-k * (xx - x0), -60.0, 60.0)
             return A / (1.0 + np.exp(z)) + B
 
         try:
-            p0 = [y_span, slope_sign * 0.5, x_mid, float(np.min(y))]
-            popt, _ = curve_fit(_sig, x, y, p0=p0, maxfev=5000)
+            p0 = [y_span, slope_sign * 0.5, x_mid, y_min]
+            bounds = (
+                [-2.0 * y_span, -2.5, x_min, y_min - y_span],
+                [2.0 * y_span, 2.5, x_max, y_max + y_span],
+            )
+            popt, _ = curve_fit(_sig, x, y, p0=p0, bounds=bounds, maxfev=5000)
             y_hat = _sig(x, *popt)
             models["Sigmoid"] = {
                 "x_dense": x_dense,
@@ -263,7 +274,7 @@ def _fit_conditional_curves(x: np.ndarray, y: np.ndarray) -> Dict[str, Any]:
         except Exception:
             pass
 
-        # 3. Double Sigmoid fit
+        # 3. Double Sigmoid fit (7 params, bounded to prevent edge spikes)
         def _dsig(xx, A1, k1, x01, A2, k2, x02, B):
             z1 = np.clip(-k1 * (xx - x01), -60.0, 60.0)
             z2 = np.clip(-k2 * (xx - x02), -60.0, 60.0)
@@ -274,9 +285,13 @@ def _fit_conditional_curves(x: np.ndarray, y: np.ndarray) -> Dict[str, Any]:
                 p0_d = [
                     y_span * 0.5, slope_sign * 0.6, float(np.quantile(x, 0.3)),
                     y_span * 0.5, slope_sign * 0.6, float(np.quantile(x, 0.7)),
-                    float(np.min(y)),
+                    y_min,
                 ]
-                popt_d, _ = curve_fit(_dsig, x, y, p0=p0_d, maxfev=8000)
+                bounds_d = (
+                    [-1.5 * y_span, -2.5, x_min, -1.5 * y_span, -2.5, x_min, y_min - y_span],
+                    [1.5 * y_span, 2.5, x_max, 1.5 * y_span, 2.5, x_max, y_max + y_span],
+                )
+                popt_d, _ = curve_fit(_dsig, x, y, p0=p0_d, bounds=bounds_d, maxfev=8000)
                 y_hat_d = _dsig(x, *popt_d)
                 models["Double Sigmoid"] = {
                     "x_dense": x_dense,
@@ -286,7 +301,7 @@ def _fit_conditional_curves(x: np.ndarray, y: np.ndarray) -> Dict[str, Any]:
             except Exception:
                 pass
 
-    # 4. LOESS fit
+    # 4. LOESS fit (non-parametric fallback)
     try:
         y_hat_l = _loess_1d(x, y, x, span=0.45)
         y_dense_l = _loess_1d(x, y, x_dense, span=0.45)
@@ -298,8 +313,15 @@ def _fit_conditional_curves(x: np.ndarray, y: np.ndarray) -> Dict[str, Any]:
     except Exception:
         pass
 
-    best = max(models.keys(), key=lambda m: models[m]["r2"]) if models else None
-    return {"models": models, "best_model": best}
+    # Parsimony-first model selection: pick simplest model achieving r2 >= r2_threshold
+    selected = None
+    for m_name in ("Linear", "Sigmoid", "Double Sigmoid", "LOESS"):
+        if m_name in models and models[m_name]["r2"] >= r2_threshold:
+            selected = m_name
+            break
+    if selected is None and models:
+        selected = max(models.keys(), key=lambda m: models[m]["r2"])
+    return {"models": models, "best_model": selected}
 
 
 def _extract_drevi_peaks(mat: np.ndarray, axis: int) -> Tuple[np.ndarray, np.ndarray]:
@@ -333,6 +355,7 @@ def plot_density_compare(
     cmap: str = "magma",
     fit_curve: bool = True,
     curve_models: str = "all",
+    r2_threshold: float = 0.85,
     show_delta: bool = True,
     figsize: Optional[Tuple[float, float]] = None,
     save_path: Optional[Union[str, Path]] = None,
@@ -425,8 +448,9 @@ def plot_density_compare(
     row_labels = [lbl_a, lbl_b]
     row_colors = ["#0284C7", "#EA580C"]
 
-    # Store best curves per (row, col) for Row 3 overlay
+    # Store selected curves and peak points per (row, col) for Row 3 overlay
     best_curves: Dict[Tuple[int, int], Dict[str, Any]] = {}
+    peak_points: Dict[Tuple[int, int], Tuple[np.ndarray, np.ndarray]] = {}
 
     for r_idx in range(2):
         for c_idx in range(3):
@@ -467,7 +491,8 @@ def plot_density_compare(
             if fit_curve and drevi_axis is not None:
                 px, py = _extract_drevi_peaks(mat, axis=drevi_axis)
                 if len(px) >= 4:
-                    fit_res = _fit_conditional_curves(px, py)
+                    peak_points[(r_idx, c_idx)] = (px, py)
+                    fit_res = _fit_conditional_curves(px, py, r2_threshold=r2_threshold)
                     models = fit_res["models"]
                     best = fit_res["best_model"]
                     if best is not None:
@@ -529,9 +554,24 @@ def plot_density_compare(
             cb = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
             cb.ax.tick_params(labelsize=8.2)
 
-            # Overlay both conditions' best DREVI curves directly on Δ heatmap
+            # Overlay both conditions' peak points and selected DREVI curves directly on Δ heatmap
             if fit_curve and c_idx in (1, 2):
                 drevi_axis = c_idx - 1
+                pts_a = peak_points.get((0, c_idx))
+                pts_b = peak_points.get((1, c_idx))
+                if pts_a is not None:
+                    pxa, pya = pts_a
+                    if drevi_axis == 0:
+                        ax.scatter(pxa, pya, s=18, color="#0284C7", edgecolors="white", lw=0.6, alpha=0.92, zorder=6)
+                    else:
+                        ax.scatter(pya, pxa, s=18, color="#0284C7", edgecolors="white", lw=0.6, alpha=0.92, zorder=6)
+                if pts_b is not None:
+                    pxb, pyb = pts_b
+                    if drevi_axis == 0:
+                        ax.scatter(pxb, pyb, s=18, color="#EA580C", edgecolors="white", lw=0.6, alpha=0.92, zorder=6)
+                    else:
+                        ax.scatter(pyb, pxb, s=18, color="#EA580C", edgecolors="white", lw=0.6, alpha=0.92, zorder=6)
+
                 ca = best_curves.get((0, c_idx))
                 cb_curve = best_curves.get((1, c_idx))
                 if ca is not None:
@@ -581,6 +621,7 @@ def plot_density_compare_multi(
     cmap: str = "magma",
     fit_curve: bool = True,
     curve_models: str = "best",
+    r2_threshold: float = 0.85,
     show_delta: bool = True,
     figsize: Optional[Tuple[float, float]] = None,
     save_path: Optional[Union[str, Path]] = None,
@@ -694,6 +735,7 @@ def plot_density_compare_multi(
 
         vmax = max(float(mat_a.max()), float(mat_b.max()), 1e-9)
         col_best: Dict[int, Dict[str, Any]] = {}
+        col_peaks: Dict[int, Tuple[np.ndarray, np.ndarray]] = {}
 
         for r_idx, (mat, dr_val) in enumerate([(mat_a, row["dremi_a"]), (mat_b, row["dremi_b"])]):
             ax = axes[r_idx, c_idx]
@@ -737,7 +779,8 @@ def plot_density_compare_multi(
             if fit_curve:
                 px, py = _extract_drevi_peaks(mat, axis=0)
                 if len(px) >= 4:
-                    fit_res = _fit_conditional_curves(px, py)
+                    col_peaks[r_idx] = (px, py)
+                    fit_res = _fit_conditional_curves(px, py, r2_threshold=r2_threshold)
                     models = fit_res["models"]
                     best = fit_res["best_model"]
                     if best is not None:
@@ -786,16 +829,22 @@ def plot_density_compare_multi(
 
             ca = col_best.get(0)
             cb_curve = col_best.get(1)
+            pts_a = col_peaks.get(0)
+            pts_b = col_peaks.get(1)
             if fit_curve:
+                if pts_a is not None:
+                    ax.scatter(pts_a[0], pts_a[1], s=16, color="#0284C7", edgecolors="white", lw=0.55, alpha=0.92, zorder=6)
+                if pts_b is not None:
+                    ax.scatter(pts_b[0], pts_b[1], s=16, color="#EA580C", edgecolors="white", lw=0.55, alpha=0.92, zorder=6)
                 if ca is not None:
                     ax.plot(
                         np.clip(ca["x_dense"], 0.0, float(nx)), np.clip(ca["y_dense"], 0.0, float(nx)),
-                        color="#0284C7", lw=2.2, label=f"{lbl_a}", zorder=5,
+                        color="#0284C7", lw=2.2, label=f"{lbl_a} ({ca['name']})", zorder=5,
                     )
                 if cb_curve is not None:
                     ax.plot(
                         np.clip(cb_curve["x_dense"], 0.0, float(nx)), np.clip(cb_curve["y_dense"], 0.0, float(nx)),
-                        color="#EA580C", lw=2.2, label=f"{lbl_b}", zorder=5,
+                        color="#EA580C", lw=2.2, label=f"{lbl_b} ({cb_curve['name']})", zorder=5,
                     )
                 if ca is not None and cb_curve is not None:
                     x_lo = max(float(ca["x_dense"].min()), float(cb_curve["x_dense"].min()))

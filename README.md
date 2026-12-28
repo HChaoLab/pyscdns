@@ -270,9 +270,21 @@ Evaluated on a real scRNA-seq subset (`PANC1GEM24H`: 350 genes × 600 cells [250
 
 ## Citation
 
-If you use **pyscdns** or **scDNS** in your research, please cite:
+If you use **pyscdns** or **scDNS** in your research, please cite our paper:
 
-> *scDNS: Characterizing Gene Perturbations in Single Cells via Network Divergence Analysis.* (2025). Original R framework: [https://github.com/HChaoLab/scDNS](https://github.com/HChaoLab/scDNS)
+> Huang, C., Li, Y., Fa, B., Zhu, J., Liu, Z., Ma, Y., Zhang, Z., Xu, Y., Xu, Q. & Xiao, Z. Characterizing gene perturbations in single cells via network divergence analysis. *Nature Communications* (2026). [https://doi.org/10.1038/s41467-026-71507-8](https://doi.org/10.1038/s41467-026-71507-8)
+
+```bibtex
+@article{huang2026scdns,
+  title   = {Characterizing gene perturbations in single cells via network divergence analysis},
+  author  = {Huang, Chao and Li, Yuhan and Fa, Botao and Zhu, Jinglin and Liu, Zhenni and Ma, Yixin and Zhang, Zhitao and Xu, Yungang and Xu, Qiuran and Xiao, Zhengtao},
+  journal = {Nature Communications},
+  year    = {2026},
+  doi     = {10.1038/s41467-026-71507-8}
+}
+```
+
+Original R framework: [https://github.com/HChaoLab/scDNS](https://github.com/HChaoLab/scDNS)
 
 ### Related Method References
 - **DREMI / DREVI**: Krishnaswamy, S. *et al.* Conditional density-based analysis of T cell signaling in single-cell data. *Science* **346**, 1250689 (2014).
