@@ -20,6 +20,7 @@ from .density_cpu import (
 )
 from .density_gpu import cuda_is_available
 from .divergence import get_kld_ckld_network, resolve_device, scdns_1_cal_divs
+from .magic import magic_impute, magic_impute_by_group
 from .nea import (
     create_nea_model_robustness,
     filter_network_from_dremi,
@@ -47,6 +48,8 @@ __all__ = [
     "anndata_to_scdns",
     "load_scdns_bionet",
     "normalize_data",
+    "magic_impute",
+    "magic_impute_by_group",
     "rm_not_expressed_genes",
     "detect_duplicate_edges",
     "pre_filter_net",

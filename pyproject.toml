@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "pyscdns"
 version = "0.2.1"
-description = "High-performance Python implementation of scDNS (Single-Cell Network Divergence Analysis) with CPU (Numba) and optional GPU (PyTorch CUDA) backends, N-normalized 2D kNN density, and unified random seed control"
+description = "High-performance Python implementation of scDNS (Single-Cell Network Divergence Analysis) with CPU (Numba) and optional GPU (PyTorch CUDA) backends, built-in per-group MAGIC imputation, and unified random seed control"
 readme = "README.md"
 requires-python = ">=3.9"
 authors = [

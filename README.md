@@ -1,45 +1,179 @@
 # pyscdns
 
-**pyscdns** is a high-performance Python implementation of **scDNS v0.2.1** (*Characterizing Gene Perturbations in Single Cells via Network Divergence Analysis*), designed for **1:1 functional parity** with the original R `scDNS` package while delivering major speedups via **Numba multi-core CPU** and optional **PyTorch CUDA GPU** backends.
+**pyscdns** is a high-performance Python implementation of **[HChaoLab/scDNS](https://github.com/HChaoLab/scDNS)** (*Characterizing Gene Perturbations in Single Cells via Network Divergence Analysis*), providing **1:1 functional parity** with R `scDNS` v0.2.1 while accelerating the full 4-step workflow by **7×+ over 8-core R** (~40×+ over single-core R).
 
-> Note: `pyscdns` is distinct from `scDNSpy` (the multi-sample CBAM-CNN / GATv2 deep-learning extension). `pyscdns` focuses on accelerating the core two-condition `scDNS` workflow.
+> **Note**: `pyscdns` is the direct Python acceleration of the two-condition `scDNS` algorithm, distinct from `scDNSpy` (the multi-sample CBAM-CNN / GATv2 deep-learning extension).
 
-## Key Enhancements (Aligned with R `scDNS` v0.2.1)
-- **Unified Random Seed Control (`seed`)**: Deterministic `SeedSequence`-based RNG streams across Step 1 jitter, Step 2 NEA null models (`randNet`, `shuffleLabel`, `RandDistrubution`), and Step 3 ranking/Stouffer combination.
+---
+
+## Key Features
+
 - **Dual Compute Backends (`device="cpu" | "cuda" | "auto"`)**:
   - **CPU (default)**: Parallel Numba JIT flat-array 2D KD-Tree + fused coarse-graining and Numba single-cell contribution accumulation.
   - **GPU (optional)**: Chunked PyTorch CUDA batched distance + top-k kernel (`pip install pyscdns[gpu]`).
-- **Built-in Reference Network**: Ships with `scDNSBioNet` (634,057 edges).
+- **Built-in Per-Group MAGIC Imputation**: `magic_impute_by_group()` (equivalent to R `Magic4MultipleData`) imputes each condition independently to avoid cross-condition leakage, powered by a fast zero-conflict NumPy/SciPy Markov diffusion engine (with optional `backend="magic-impute"` support).
+- **Unified Random Seed Control (`seed`)**: Deterministic `SeedSequence`-based RNG streams across MAGIC PCA, Step 1 jitter, Step 2 NEA null models (`randNet`, `shuffleLabel`, `RandDistrubution`), and Step 3 Stouffer combination.
+- **Built-in Reference Network**: Ships with `scDNSBioNet` (634,057 PPI edges).
+
+---
 
 ## Installation
 
 ```bash
+git clone https://github.com/HChaoLab/pyscdns.git
+cd pyscdns
+
 # Default CPU package (NumPy + SciPy + Numba + Pandas)
 pip install -e .
 
-# With optional PyTorch GPU backend
+# Optional: PyTorch CUDA GPU backend
 pip install -e ".[gpu]"
+
+# Optional: Scanpy / AnnData integration
+pip install -e ".[anndata]"
+
+# Or install all optional extras
+pip install -e ".[all]"
 ```
 
-## Quick Start
+Verify installation:
+```bash
+python tests/test_pyscdns.py
+```
+
+---
+
+## Usage Guide
+
+### 1. From Scanpy / `AnnData` (`.h5ad`) — Recommended One-Line Workflow
+
+If you only have raw counts in `adata.X` (or `adata.layers["counts"]`), set `do_magic=True` to automatically run LogNormalize + per-group MAGIC imputation before Step 1:
+
+```python
+import scanpy as sc
+import pyscdns as sd
+
+adata = sc.read_h5ad("your_data.h5ad")
+
+# Build ScDNSObject directly from AnnData (with automatic per-group MAGIC)
+obj = sd.anndata_to_scdns(
+    adata,
+    group_by="Type",          # column in adata.obs with 2 conditions (e.g., CTRL vs GEM24H)
+    counts_layer=None,        # uses adata.X as raw counts (or specify layer name, e.g. "counts")
+    imputed_layer=None,       # if you already have MAGIC in adata.layers["MAGIC_RNA"], pass it here
+    do_magic=True,            # automatically runs per-group MAGIC when imputed_layer is None
+    device="cpu",             # "cpu" (recommended for <2k cells/group), "cuda", or "auto"
+    seed=42,
+)
+
+# Run full 4-step pipeline
+obj = sd.run_scdns_pipeline(
+    obj,
+    rep_time=5,               # robustness repeats in NEA null model fitting
+    filter_dremi=True,        # remove non-condition-specific edges via null DREMI threshold
+    dremi_rm_p=0.01,
+    compute_sc_contribution=True,
+    q_th=0.1,                 # BH-adjusted p-value cutoff for Step 4 scZscore
+)
+
+# Inspect top perturbed genes
+top_genes = obj.zscore.sort_values("combined_z", ascending=False)
+print(top_genes[["Gene", "degree", "combined_z", "p_comb", "p_adj"]].head(20))
+
+# Single-cell perturbation contribution matrix: DataFrame (n_sig_genes x n_cells)
+print(obj.sc_zscore.shape)
+```
+
+### 2. Step-by-Step Workflow (NumPy / SciPy / Pandas Matrices)
+
+Input matrices follow the `scDNS` convention: **`(n_genes, n_cells)`** (rows = genes, columns = cells).
 
 ```python
 import pyscdns as sd
 
-obj = sd.create_scdns_object(
-    counts=counts_mat,          # (n_genes, n_cells)
-    data=imputed_mat,           # optional (n_genes, n_cells), e.g. MAGIC
-    gene_names=gene_names,
-    cell_names=cell_names,
-    group_label=group_labels,   # two conditions
-    device="auto",              # "cpu", "cuda", or "auto"
+# Optional Step 0: Filter lowly expressed genes and run per-group MAGIC manually
+counts_f, genes_f, _ = sd.rm_not_expressed_genes(counts_mat, gene_names, min_cells=3)
+norm_mat = sd.normalize_data(counts_f)
+magic_mat = sd.magic_impute_by_group(
+    norm_mat,
+    group_label=group_labels,
+    knn=5,
+    t=3,
+    n_pca=100,
+    backend="builtin",        # or "magic-impute" if official magic-impute is installed
     seed=42,
 )
 
-obj = sd.run_scdns_pipeline(obj, rep_time=5, filter_dremi=True, q_th=0.1)
-print(obj.zscore.sort_values("combined_z", ascending=False).head(10))
-print(obj.sc_zscore.shape)
+# Initialize ScDNSObject (loads built-in scDNSBioNet automatically if network=None)
+obj = sd.create_scdns_object(
+    counts=counts_f,
+    data=magic_mat,
+    gene_names=genes_f,
+    cell_names=cell_names,
+    group_label=group_labels,
+    network=None,             # or pass a custom DataFrame with columns [Symbol.1, Symbol.2, ...]
+    k=10,
+    n_grid=60,
+    n_coarse=20,
+    device="cpu",             # "cpu", "cuda", or "auto"
+    seed=42,
+)
+
+# Step 1: 2D joint/conditional density & edge divergence (Div, cDiv_D1, cDiv_D2, MI, DREMI)
+obj = sd.scdns_1_cal_divs(obj)
+
+# Step 2: Build 3 NEA null models (randNet, shuffleLabel, RandDistrubution)
+obj = sd.scdns_2_create_nea_model(obj, rep_time=5)
+
+# Step 2.5: Filter non-condition-specific edges based on null DREMI
+obj = sd.filter_network_from_dremi(obj, rm_p=0.01)
+
+# Step 3: Compute gene-level perturbation Z-scores & Stouffer combined_z
+obj = sd.scdns_3_gene_zscore(obj)
+
+# Step 4: Compute single-cell perturbation contributions (scZscore)
+obj = sd.scdns_4_sc_contribution(obj, q_th=0.1)
 ```
+
+---
+
+## R `scDNS` ↔ `pyscdns` Function Mapping
+
+| Workflow Stage | R `scDNS` v0.2.1 | `pyscdns` v0.2.1 |
+|---|---|---|
+| Filter unexpressed genes | `rmNotExpressedGene(sob)` | `sd.rm_not_expressed_genes(counts, gene_names)` |
+| Per-group MAGIC imputation | `Magic4MultipleData(sob, split.by=...)` | `sd.magic_impute_by_group(norm_mat, group_label)` or `do_magic=True` |
+| Construct object | `CreatScDNSobject(...)` / `seurat2scDNSObj(...)` | `sd.create_scdns_object(...)` / `sd.anndata_to_scdns(...)` |
+| Step 1: Network divergence | `scDNS_1_CalDivs(obj)` | `sd.scdns_1_cal_divs(obj)` |
+| Step 2: NEA null models | `scDNS_2_creatNEAModel_v2(obj)` | `sd.scdns_2_create_nea_model(obj)` |
+| Filter edges by DREMI | `filterNetowrkFromDREMI(obj, rmP=0.01)` | `sd.filter_network_from_dremi(obj, rm_p=0.01)` |
+| Step 3: Gene Z-score | `scDNS_3_GeneZscore_v2(obj)` | `sd.scdns_3_gene_zscore(obj)` |
+| Step 4: Single-cell score | `scDNS_4_scContribution(obj, q.th=0.1)` | `sd.scdns_4_sc_contribution(obj, q_th=0.1)` |
+| One-click full pipeline | — | `sd.run_scdns_pipeline(obj)` |
+
+---
+
+## Key Outputs
+
+After running the pipeline, results are stored directly on `obj`:
+
+- **`obj.network`** (`pd.DataFrame`): Filtered interaction edges with `MI_*`, `DREMI_1_*`, `DREMI_2_*`, `Div`, `cDiv_D1`, `cDiv_D2`, `Div.chiSquare.LR`, `cDiv_D1.chiSquare.LR`, `cDiv_D2.chiSquare.LR`.
+- **`obj.zscore`** (`pd.DataFrame`): Per-gene perturbation results containing:
+  - `Gene`, `degree`, `degree.LR`
+  - `Zscores.Div`, `Pvalues.Div`, `Zscores.cDiv`, `Pvalues.cDiv`, `Zscores.ZsPlus`
+  - `randNet`, `shuffleLabel`, `RandDistrubution` (individual null model Z-scores)
+  - **`combined_z`**, **`p_comb`**, **`p_adj`** (Stouffer combined perturbation score & BH-FDR)
+- **`obj.sc_zscore`** (`pd.DataFrame`, shape `n_sig_genes × n_cells`): Signed single-cell perturbation contribution score for each significant gene in every cell.
+
+---
+
+## Choosing `device="cpu"` vs `device="cuda"`
+
+- **`device="cpu"` (default)**: Uses a multi-core Numba 2D KD-Tree ($O(N \log N)$). For typical single-cell conditions (hundreds to a few thousand cells per group) on multi-core CPUs, CPU is fast and often beats GPU due to KD-Tree pruning and zero host–device transfer overhead.
+- **`device="cuda"`**: Uses chunked PyTorch CUDA batched distance kernels. Recommended when each condition has many thousands of cells or when running on a low-CPU-core machine equipped with an NVIDIA GPU.
+- **`device="auto"`**: Automatically selects `"cuda"` when a CUDA GPU is available and the workload is large (`n_cells >= 2000` or `n_edges * n_cells >= 2e6`), otherwise uses `"cpu"`.
+
+---
 
 ## Benchmark & Parity vs R `scDNS` v0.2.1
 

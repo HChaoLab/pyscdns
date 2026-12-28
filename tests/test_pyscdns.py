@@ -118,8 +118,32 @@ def test_cpu_vs_gpu_parity():
     print(f"[PASS] test_cpu_vs_gpu_parity (f64 max_rel={max_rel_a:.2e}, f32 div_r={corr_div:.8f})")
 
 
+def test_magic_impute_by_group_and_reproducibility():
+    counts, _, genes, cells, groups, net = _make_synthetic_dataset(n_genes=60, n_cells_a=120, n_cells_b=140)
+    norm = sd.normalize_data(counts)
+
+    imp1 = sd.magic_impute_by_group(norm, groups, knn=5, t=3, n_pca=30, seed=42)
+    imp2 = sd.magic_impute_by_group(norm, groups, knn=5, t=3, n_pca=30, seed=42)
+    assert imp1.shape == norm.shape
+    assert np.all(imp1 >= 0.0)
+    np.testing.assert_allclose(imp1, imp2, rtol=0, atol=0)
+    # Dropout zeros should be imputed (fewer zeros after diffusion)
+    assert np.mean(imp1 == 0.0) < np.mean(norm == 0.0)
+
+    # End-to-end object creation with do_magic=True
+    obj = sd.create_scdns_object(
+        counts=counts, data=None, gene_names=genes, cell_names=cells,
+        network=net, group_label=groups, do_magic=True, n_drop_gene=60,
+        device="cpu", seed=42, verbose=False,
+    )
+    sd.scdns_1_cal_divs(obj)
+    assert "Div" in obj.network.columns and np.all(np.isfinite(obj.network["Div"].to_numpy()))
+    print("[PASS] test_magic_impute_by_group_and_reproducibility")
+
+
 if __name__ == "__main__":
     test_bionet_loads()
+    test_magic_impute_by_group_and_reproducibility()
     test_end_to_end_and_reproducibility()
     test_cpu_vs_gpu_parity()
     print("ALL TESTS PASSED!")

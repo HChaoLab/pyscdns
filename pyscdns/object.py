@@ -10,6 +10,7 @@ import pandas as pd
 from scipy import sparse
 
 from .density_cpu import default_div_weight
+from .magic import magic_impute_by_group
 from .preprocess import (
     cal_gene_inf_amount,
     get_double_dropout,
@@ -65,6 +66,8 @@ def create_scdns_object(
     device: str = "cpu",
     gpu_dtype: str = "float32",
     seed: Optional[int] = 42,
+    do_magic: bool = False,
+    magic_kwargs: Optional[Dict[str, Any]] = None,
     verbose: bool = True,
 ) -> ScDNSObject:
     """Create a `ScDNSObject` (equivalent to R `CreatScDNSobject`).
@@ -73,7 +76,8 @@ def create_scdns_object(
     ----------
     counts : (n_genes, n_cells) raw count matrix or DataFrame (rows=genes, cols=cells).
     data : optional (n_genes, n_cells) normalized/imputed expression matrix (e.g., MAGIC).
-           If None, computed via Seurat-equivalent LogNormalize.
+           If None, computed via Seurat-equivalent LogNormalize (and optionally per-group MAGIC
+           when `do_magic=True`).
     gene_names : sequence of gene symbols (inferred from DataFrame index if omitted).
     cell_names : sequence of cell barcodes (inferred from DataFrame columns if omitted).
     network : DataFrame with first two columns as source/target gene symbols.
@@ -81,6 +85,9 @@ def create_scdns_object(
     group_label : length `n_cells` sequence of two condition labels.
     device : 'cpu' (Numba parallel), 'cuda' (PyTorch GPU), or 'auto'.
     seed : unified random seed for full reproducibility across all steps.
+    do_magic : if True and `data` is None, run per-group MAGIC diffusion imputation
+               (`magic_impute_by_group`) on LogNormalized counts.
+    magic_kwargs : optional keyword arguments forwarded to `magic_impute_by_group`.
     """
     if isinstance(counts, pd.DataFrame):
         if gene_names is None:
@@ -98,13 +105,6 @@ def create_scdns_object(
     gene_arr = np.asarray(list(map(str, gene_names)), dtype=object)
     cell_arr = np.asarray(list(map(str, cell_names)), dtype=object)
 
-    if data is None:
-        data_mat = normalize_data(counts_mat)
-    elif isinstance(data, pd.DataFrame):
-        data_mat = data.to_numpy(dtype=np.float64)
-    else:
-        data_mat = data
-
     if group_label is None:
         raise ValueError("`group_label` must be provided.")
     group_arr = np.asarray(group_label, dtype=str)
@@ -112,6 +112,20 @@ def create_scdns_object(
         raise ValueError(
             f"Length of group_label ({len(group_arr)}) != n_cells ({counts_mat.shape[1]})."
         )
+
+    norm_for_var = normalize_data(counts_mat)
+    if data is None:
+        if do_magic:
+            mkw = dict(magic_kwargs or {})
+            mkw.setdefault("seed", seed)
+            mkw.setdefault("verbose", verbose)
+            data_mat = magic_impute_by_group(norm_for_var, group_arr, **mkw)
+        else:
+            data_mat = norm_for_var
+    elif isinstance(data, pd.DataFrame):
+        data_mat = data.to_numpy(dtype=np.float64)
+    else:
+        data_mat = data
 
     if network is None:
         if verbose:
@@ -123,7 +137,6 @@ def create_scdns_object(
         div_weight = default_div_weight(nx)
 
     net_dd = get_double_dropout(network, counts_mat, gene_arr, verbose=False)
-    norm_for_var = normalize_data(counts_mat)
     gene_var = cal_gene_inf_amount(norm_for_var, gene_arr, probs=0.99, rescale=False)
 
     div_params = {
