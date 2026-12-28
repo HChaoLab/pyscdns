@@ -1021,9 +1021,22 @@ def plot_network(
             if layout == "kamada_kawai" and n_nodes > 1:
                 pos_dict = nx.kamada_kawai_layout(g_nx)
             else:
-                k_sp = 1.6 / np.sqrt(max(n_nodes, 1))
-                pos_dict = nx.spring_layout(g_nx, weight="weight", k=k_sp, seed=seed, iterations=120)
+                k_sp = 2.8 / np.sqrt(max(n_nodes, 1))
+                pos_dict = nx.spring_layout(g_nx, weight="weight", k=k_sp, seed=seed, iterations=180)
             pos = np.array([pos_dict[i] for i in range(n_nodes)], dtype=np.float64)
+            # If multiple disconnected components exist, gently pull distant tiny components closer
+            comps = list(nx.connected_components(g_nx))
+            if len(comps) > 1:
+                main_comp = max(comps, key=len)
+                main_pts = pos[list(main_comp)]
+                main_r = max(float(np.max(np.linalg.norm(main_pts - main_pts.mean(axis=0), axis=1))), 0.3)
+                main_c = main_pts.mean(axis=0)
+                for c_idx, comp in enumerate([c for c in comps if c is not main_comp]):
+                    c_list = list(comp)
+                    c_pts = pos[c_list]
+                    ang_c = 2.0 * np.pi * (c_idx + 0.35) / max(1, len(comps) - 1)
+                    target_c = main_c + np.array([np.cos(ang_c), np.sin(ang_c)]) * (main_r * 1.28)
+                    pos[c_list] = (c_pts - c_pts.mean(axis=0)) + target_c
         except Exception:
             pos = _fruchterman_reingold_layout(n_nodes, edges_w, seed=seed)
 
@@ -1035,10 +1048,11 @@ def plot_network(
 
     z_pos = np.maximum(node_z, 0.0)
     z_max = max(float(z_pos.max()), 1.0)
-    node_sizes = 120.0 + 780.0 * (z_pos / z_max)
+    node_sizes = 110.0 + 720.0 * (z_pos / z_max)
 
-    fig, ax = plt.subplots(figsize=figsize, dpi=150)
+    fig = plt.figure(figsize=figsize, dpi=150)
     fig.patch.set_facecolor("white")
+    ax = fig.add_axes([0.04, 0.08, 0.72, 0.82])
     ax.set_facecolor("white")
 
     # Draw edges with LineCollection (width = fused div, color = ΔDREMI)
@@ -1052,8 +1066,10 @@ def plot_network(
         lc = LineCollection(segs, cmap="RdBu_r", norm=norm_ed, linewidths=ed_widths, alpha=0.68, zorder=1)
         lc.set_array(ed_delta)
         ax.add_collection(lc)
-        cbar_e = fig.colorbar(lc, ax=ax, fraction=0.028, pad=0.02, shrink=0.58)
-        cbar_e.set_label(f"Edge ΔDREMI ({lbl_b} − {lbl_a})", fontsize=9.5)
+        cax_e = fig.add_axes([0.79, 0.54, 0.022, 0.30])
+        cbar_e = fig.colorbar(lc, cax=cax_e)
+        cbar_e.set_label(f"Edge ΔDREMI ({lbl_b} − {lbl_a})", fontsize=9.2)
+        cbar_e.ax.tick_params(labelsize=8.2)
 
     # Draw nodes
     if node_color == "z":
@@ -1069,24 +1085,36 @@ def plot_network(
         c_lbl = "Node avg_log2FC"
 
     edge_cols = ["#F59E0B" if (has_neighbors and s) else "#1E293B" for s in is_sel]
-    edge_lws = [2.4 if (has_neighbors and s) else 1.0 for s in is_sel]
+    edge_lws = [2.6 if (has_neighbors and s) else 0.9 for s in is_sel]
     sc = ax.scatter(
         pos[:, 0], pos[:, 1], s=node_sizes, c=c_vals, cmap=cmap_nd, norm=norm_nd,
         edgecolors=edge_cols, linewidths=edge_lws, alpha=0.94, zorder=3,
     )
-    cbar_n = fig.colorbar(sc, ax=ax, fraction=0.028, pad=0.09, shrink=0.58)
-    cbar_n.set_label(c_lbl, fontsize=9.5)
+    cax_n = fig.add_axes([0.79, 0.14, 0.022, 0.30])
+    cbar_n = fig.colorbar(sc, cax=cax_n)
+    cbar_n.set_label(c_lbl, fontsize=9.2)
+    cbar_n.ax.tick_params(labelsize=8.2)
 
-    # Node labels with crisp white halo
-    halo = [pe.withStroke(linewidth=2.6, foreground="white")]
+    # Node labels with crisp white halo; when dense with neighbors, label all selected + top 15 neighbors
+    halo = [pe.withStroke(linewidth=2.8, foreground="white")]
+    label_mask = np.ones(n_nodes, dtype=bool)
+    if has_neighbors and n_nodes > 28:
+        nbr_idx = np.where(~is_sel)[0]
+        top_nbr = nbr_idx[np.argsort(-node_z[nbr_idx])[:15]]
+        label_mask = is_sel.copy()
+        label_mask[top_nbr] = True
+
+    span_y = max(float(pos[:, 1].max() - pos[:, 1].min()), 0.5)
     for i, g in enumerate(active_genes):
+        if not label_mask[i]:
+            continue
         fw = "bold" if (not has_neighbors or is_sel[i]) else "normal"
-        fs = 9.0 if (not has_neighbors or is_sel[i]) else 7.8
+        fs = 9.5 if (not has_neighbors or is_sel[i]) else 8.0
         col_txt = "#0F172A" if (not has_neighbors or is_sel[i]) else "#475569"
         ax.text(
-            pos[i, 0], pos[i, 1] + 0.045, g,
+            pos[i, 0], pos[i, 1] + 0.028 * span_y, g,
             ha="center", va="bottom", fontsize=fs, fontweight=fw, color=col_txt,
-            path_effects=halo, zorder=4,
+            path_effects=halo, zorder=5 if is_sel[i] else 4,
         )
 
     # Legend for node size & selected vs neighbor
@@ -1105,15 +1133,15 @@ def plot_network(
                                  markeredgecolor="#1E293B", markeredgewidth=1.0, markersize=8, label="1-hop Neighbor"))
     ax.legend(handles=handles, loc="lower left", fontsize=8.2, frameon=True, facecolor="white", framealpha=0.92)
 
-    pad = 0.18
-    ax.set_xlim(float(pos[:, 0].min()) - pad, float(pos[:, 0].max()) + pad)
-    ax.set_ylim(float(pos[:, 1].min()) - pad, float(pos[:, 1].max()) + pad)
+    pad_x = max(float(pos[:, 0].max() - pos[:, 0].min()) * 0.14, 0.18)
+    pad_y = max(float(pos[:, 1].max() - pos[:, 1].min()) * 0.14, 0.18)
+    ax.set_xlim(float(pos[:, 0].min()) - pad_x, float(pos[:, 0].max()) + pad_x)
+    ax.set_ylim(float(pos[:, 1].min()) - pad_y, float(pos[:, 1].max()) + pad_y)
     ax.axis("off")
     ax.set_title(
         title or f"scDNS Perturbation Network ({lbl_a} vs {lbl_b} | {n_nodes} genes, {len(sub_net)} edges)",
-        fontsize=12.5, fontweight="bold", pad=10,
+        fontsize=12.5, fontweight="bold", pad=12,
     )
-    plt.tight_layout()
     if save_path is not None:
         fig.savefig(save_path, dpi=220, bbox_inches="tight")
     return fig, ax
