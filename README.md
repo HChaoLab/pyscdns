@@ -1,8 +1,16 @@
 # pyscdns
 
+**English** | **[中文文档 (Chinese)](README_CN.md)**
+
 **pyscdns** is a high-performance Python implementation of **[HChaoLab/scDNS](https://github.com/HChaoLab/scDNS)** (*Characterizing Gene Perturbations in Single Cells via Network Divergence Analysis*, *Nature Communications* 2026), providing **1:1 functional parity** with R `scDNS` v0.2.1 while accelerating the full 4-step workflow by **7×+ over 8-core R** (~40×+ over single-core R).
 
 ![pyscdns Graphical Abstract](docs/figures/pyscdns_graphical_abstract.png)
+
+### What Problem Does `scDNS` Solve — and How?
+
+- **The Problem (Beyond Standard DEG)**: Conventional single-cell differential expression (DEG) analysis only detects genes whose average expression shifts (`log2FC ≠ 0`). However, key regulators—such as mutated transcription factors, drug-response hubs, or post-transcriptionally regulated genes—often change their **functional partnerships** while maintaining nearly unchanged expression levels (`log2FC ≈ 0`), making them invisible to standard DEG pipelines.
+- **The Principle (Information-Theoretic Network Divergence)**: `scDNS` compares condition-specific 2D joint (`DS`) and conditional (`DREVI`) gene–gene interaction densities via weighted **Jensen–Shannon divergence (JSD)** and **ΔDREMI**, calibrates gene-level scores against **three Network Ensemble Null models (NEA)** to control dropout and network degree, and **back-projects** edge divergence onto individual cells (`scZscore`) to pinpoint heterogeneous responder subpopulations.
+- **Why `pyscdns`?**: Brings the complete `scDNS` workflow natively to the Python / Scanpy ecosystem with **7×–40× speedup** (Numba multi-core CPU + optional PyTorch CUDA GPU), **exact numerical parity vs R** ($r = 0.9999999998$), **built-in per-group MAGIC imputation**, **unified random seed reproducibility**, and **9 publication-ready static & draggable interactive visualizations**.
 
 > **Note**: `pyscdns` is the direct Python acceleration of the two-condition `scDNS` algorithm, distinct from `scDNSpy` (the multi-sample CBAM-CNN / GATv2 deep-learning extension).
 
