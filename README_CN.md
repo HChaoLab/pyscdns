@@ -2,7 +2,7 @@
 
 **[English](README.md)** | **中文文档**
 
-**pyscdns** 是 **[HChaoLab/scDNS](https://github.com/HChaoLab/scDNS)**（*Characterizing Gene Perturbations in Single Cells via Network Divergence Analysis*，*Nature Communications* 2026）的高性能 Python 实现版本，与 R 版 `scDNS` v0.2.1 保持 **1:1 功能与数值等价**，同时将完整 4 步分析流程较 8 核 R 提速 **7× 以上**（相对单核 R 提速 **~40×+**）。
+**pyscdns** 是 **[xiaolab-xjtu/scDNS](https://github.com/xiaolab-xjtu/scDNS)**（*Characterizing Gene Perturbations in Single Cells via Network Divergence Analysis*，*Nature Communications* 2026）的高性能 Python 实现版本，与 R 版 `scDNS` v0.2.1 保持 **1:1 功能与数值等价**，同时将完整 4 步分析流程较 8 核 R 提速 **7× 以上**（相对单核 R 提速 **~40×+**）。
 
 ![pyscdns Graphical Abstract](docs/figures/pyscdns_graphical_abstract.png)
 
@@ -283,7 +283,7 @@ sd.plot_sc_zscore_heatmap(obj, top_genes=20, save_path="sczscore_heatmap.png")
 }
 ```
 
-原版 R 语言仓库：[https://github.com/HChaoLab/scDNS](https://github.com/HChaoLab/scDNS)
+原版 R 语言仓库：[https://github.com/xiaolab-xjtu/scDNS](https://github.com/xiaolab-xjtu/scDNS)
 
 ### 相关基础方法参考
 - **DREMI / DREVI**：Krishnaswamy, S. *et al.* Conditional density-based analysis of T cell signaling in single-cell data. *Science* **346**, 1250689 (2014).

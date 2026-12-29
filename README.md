@@ -2,7 +2,7 @@
 
 **English** | **[中文文档 (Chinese)](README_CN.md)**
 
-**pyscdns** is a high-performance Python implementation of **[HChaoLab/scDNS](https://github.com/HChaoLab/scDNS)** (*Characterizing Gene Perturbations in Single Cells via Network Divergence Analysis*, *Nature Communications* 2026), providing **1:1 functional parity** with R `scDNS` v0.2.1 while accelerating the full 4-step workflow by **7×+ over 8-core R** (~40×+ over single-core R).
+**pyscdns** is a high-performance Python implementation of **[xiaolab-xjtu/scDNS](https://github.com/xiaolab-xjtu/scDNS)** (*Characterizing Gene Perturbations in Single Cells via Network Divergence Analysis*, *Nature Communications* 2026), providing **1:1 functional parity** with R `scDNS` v0.2.1 while accelerating the full 4-step workflow by **7×+ over 8-core R** (~40×+ over single-core R).
 
 ![pyscdns Graphical Abstract](docs/figures/pyscdns_graphical_abstract.png)
 
@@ -294,7 +294,7 @@ If you use **pyscdns** or **scDNS** in your research, please cite our paper:
 }
 ```
 
-Original R framework: [https://github.com/HChaoLab/scDNS](https://github.com/HChaoLab/scDNS)
+Original R framework: [https://github.com/xiaolab-xjtu/scDNS](https://github.com/xiaolab-xjtu/scDNS)
 
 ### Related Method References
 - **DREMI / DREVI**: Krishnaswamy, S. *et al.* Conditional density-based analysis of T cell signaling in single-cell data. *Science* **346**, 1250689 (2014).
